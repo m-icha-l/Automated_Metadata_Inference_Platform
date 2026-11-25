@@ -7,9 +7,12 @@ try:
 except ImportError:
     from metadata_extraction import extract_metadata    # running the script directly
 
-SUPPORTED_FILE_EXTENSIONS = [".shp", ".geojson", ".json", ".kml", ".txt", ".xls", ".xlsx",
-                              ".tif", ".tiff", ".asc",
-                              ".hdf", ".hdf5", ".nc"]
+SUPPORTED_FILE_EXTENSIONS = [
+    ".shp", ".zip", ".geojson", ".json", ".kml",
+    ".csv", ".txt", ".xls", ".xlsx",
+    ".tif", ".tiff", ".asc",
+    ".hdf", ".hdf5", ".nc",
+    ]
 
 def infer_metadata(file_path):
 

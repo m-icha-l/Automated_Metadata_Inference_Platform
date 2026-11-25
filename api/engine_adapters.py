@@ -71,6 +71,13 @@ def engine_to_record(raw: dict) -> dict:
         record["keywords"] = [{"keyword": str(k)} for k in keywords]
 
     # ASSUMPTION TO CONFIRM: bbox is [west, south, east, north] in WGS84 degrees.
+    temporal = _value(raw, "temporal_extent")
+    if isinstance(temporal, dict) and temporal.get("start") and temporal.get("end"):
+        record["temporal_extent"] = {
+            "start": temporal["start"],
+            "end": temporal["end"],
+            **({"timezone": temporal["timezone"]} if temporal.get("timezone") else {}),
+        }
     bbox = _value(raw, "bbox")
     if bbox and len(bbox) == 4:
         record["bounding_box_bbox"] = [float(x) for x in bbox]

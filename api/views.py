@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -59,7 +60,6 @@ class InferMetadataView(APIView):
         responses={200: InferResponseSerializer, 400: ErrorSerializer,
                    413: ErrorSerializer},
     )
-
     def post(self, request):
         serializer = InferInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -74,7 +74,11 @@ class InferMetadataView(APIView):
                             status=status.HTTP_400_BAD_REQUEST)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            path = os.path.join(tmpdir, f"upload{ext}")  # never the user's filename
+            raw_name = Path(upload.name).name
+            safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name) if raw_name else ""
+            if not safe_name or safe_name.startswith(".") or not safe_name.lower().endswith(ext):
+                safe_name = f"upload{ext}"
+            path = os.path.join(tmpdir, safe_name)
             with open(path, "wb") as fh:
                 for chunk in upload.chunks():
                     fh.write(chunk)
@@ -120,7 +124,6 @@ class SubmitMetadataView(APIView):
         responses={201: SubmitResponseSerializer, 422: ValidateResponseSerializer,
                    501: ErrorSerializer},
     )
-    
     def post(self, request):
         serializer = SubmitInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

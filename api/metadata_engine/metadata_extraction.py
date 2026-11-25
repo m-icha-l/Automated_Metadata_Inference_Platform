@@ -2,27 +2,29 @@ from datetime import datetime
 import numpy as np
 from osgeo import gdal
 
+try:
+    from .vector_extraction import extract_vector_fields, is_vector_or_tabular
+except ImportError:
+    from vector_extraction import extract_vector_fields, is_vector_or_tabular
+
 gdal.UseExceptions()
 
+
 def extract_metadata(file_path):
-
-    dataset = gdal.Open(file_path)
-
-    # Metadata
     metadata_creation = datetime.today().date().isoformat()
 
-    # Spatial
+    vector_fields = {}
+    band_statistics = []
 
-    # Identification
-
-    # Author contact info
-
-    # Point of contact
-
-    # Distribution
-
-    #statistics
-    band_statistics = extract_band_statistics(dataset)
+    if is_vector_or_tabular(file_path):
+        vector_fields = extract_vector_fields(file_path)
+        band_statistics = vector_fields.get("band_statistics", [])
+    else:
+        dataset = gdal.Open(file_path)
+        if dataset is None:
+            raise RuntimeError(f"GDAL could not open raster dataset: {file_path}")
+        band_statistics = extract_band_statistics(dataset)
+        dataset = None
 
     extracted = {
         # Metadata
@@ -33,20 +35,21 @@ def extract_metadata(file_path):
         "metadata_creation": metadata_creation,
 
         # Spatial
-        "datatype": "",
-        "geomtype": "",
+        "datatype": vector_fields.get("datatype", ""),
+        "geomtype": vector_fields.get("geomtype", ""),
 
         # Identification
-        "title": "",
+        "title": vector_fields.get("title", ""),
         "abstract": "",
         "identification_language": "",
         "rights": "",
         "url": "",
         "status": "",
         "identification_creation": "",
-        "keywords": [],
-        "crs": "",
-        "bbox": [],
+        "keywords": vector_fields.get("keywords", []),
+        "crs": vector_fields.get("crs", ""),
+        "bbox": vector_fields.get("bbox", []),
+        "temporal_extent": vector_fields.get("temporal_extent", {}),
 
         # Author contact info
         "author_organization": "",
@@ -61,7 +64,7 @@ def extract_metadata(file_path):
         "contact_role": "",
 
         # Distribution
-        "format": "",
+        "format": vector_fields.get("format", ""),
         "format_version": "",
         "distribution_url": "",
         "distribution_type": "",
@@ -69,22 +72,17 @@ def extract_metadata(file_path):
         "distribution_description": "",
         "distribution_function": "",
 
-        # Raster band statistics
-        "band_statistics": band_statistics
-
+        # Raster band / vector numeric attribute statistics
+        "band_statistics": band_statistics,
     }
-    gap_detected = detect_gaps(extracted)
-    return gap_detected
+    return detect_gaps(extracted)
 
 
 def extract_band_statistics(dataset):
-
     bands = []
 
     for band_number in range(1, dataset.RasterCount + 1):
-
         band = dataset.GetRasterBand(band_number)
-
         nodata = band.GetNoDataValue()
 
         array = band.ReadAsArray()
@@ -97,32 +95,24 @@ def extract_band_statistics(dataset):
             "min": min_val,
             "max": max_val,
             "mean": mean,
-            "nodata": nodata
+            "nodata": nodata,
         })
-    
+
     return bands
 
-def detect_gaps(extracted):
 
+def detect_gaps(extracted):
     result = {}
 
     for key, value in extracted.items():
-
-        if value is None or value == "" or value == []:
+        if value is None or value == "" or value == [] or value == {}:
             status = "missing"
         else:
             status = "inferred"
 
         result[key] = {
             "value": value,
-            "status": status
+            "status": status,
         }
 
     return result
-
-
-
-if __name__ == "__main__":
-    raster = extract_metadata("file_path")
-    print("Raster data:\n")
-    print(raster)

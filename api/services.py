@@ -41,8 +41,11 @@ REQUIRED_FIELDS = [
 
 # File types the engine accepts. No .shp: a shapefile needs several files, so it
 # has to come in a zip, and zip handling is not implemented yet.
-SUPPORTED_EXTENSIONS = {".geojson", ".json", ".kml", ".txt", ".xls", ".xlsx",
-                        ".tif", ".tiff", ".asc", ".hdf", ".hdf5", ".nc"}
+SUPPORTED_EXTENSIONS = {
+    ".zip", ".geojson", ".json", ".kml",
+    ".csv", ".txt", ".xls", ".xlsx",
+    ".tif", ".tiff", ".asc", ".hdf", ".hdf5", ".nc",
+}
 
 
 def _get(record: dict, path: str):
