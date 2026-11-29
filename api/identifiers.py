@@ -6,7 +6,7 @@ Until then: a random, collision-free identifier, and an access URL built from th
 Allas public-bucket URL scheme (https://a3s.fi/<bucket>/<object>) as a stand-in.
 
 To switch mechanism later, only this file should need to change.
-In services.py:  from .identifiers import assign_identifier  # noqa: F401
+In services.py:  from .identifiers import assign_identifier 
 """
 import uuid
 

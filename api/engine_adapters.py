@@ -110,7 +110,7 @@ def _record_to_engine(record: dict) -> dict:
     """Our record -> the engine's flat {key: {"value": ...}} input for iso_mapping.map_iso_metadata."""
     distribution = record.get("distribution") or {}
     today = date.today().isoformat()
-    flat = dict(ENGINE_DEFAULTS)
+    flat: dict = dict(ENGINE_DEFAULTS)  # values are mixed types (str, list, int)
     flat.update({
         "identifier": distribution.get("identifier", ""),
         "metadata_creation": today,
@@ -143,7 +143,7 @@ def to_xml(record: dict) -> str:
     from .mcf import record_to_mcf
 
     yml = yaml.safe_dump(record_to_mcf(record), sort_keys=False)
-    return ISO19139OutputSchema().write(read_mcf(yml))
+    return str(ISO19139OutputSchema().write(read_mcf(yml)))  # always XML text for ISO 19139
 
 
 def validate_xml(xml: str) -> list:
