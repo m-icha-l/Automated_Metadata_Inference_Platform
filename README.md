@@ -1,50 +1,181 @@
 # DIWA Metadata Inference Platform
 
-A separate service that reads files being uploaded to the DIWA Upload Portal, guesses their metadata (ISO 19115/19139), asks the user to fill the gaps, and requires a visual check before the upload continues.
+A standalone service that sits between the **DIWA Upload Portal** and data storage. When a
+user uploads a file, the service reads it, **infers ISO 19115 / 19139 metadata**, shows the
+user what is missing, asks them to **visually confirm** the result, and then hands the user
+back to the portal to finish the upload.
 
-**Deadline:** 11 Dec 2026
+
+> **Work in progress.** The backend (upload, inference, validation, storage, API) is
+> implemented. The user interface and the connection to the portal are not in this repo yet.
+> This README separates what is implemented from what is planned; see
+> [Plan and status](#plan-and-status).
+
+---
 
 ## How it works
 
-1. The portal's upload button sends the user to this service.
-2. The service reads the file and pre-fills a metadata form.
-3. The user fixes wrong guesses and fills required fields.
-4. A popup shows location, dates and a value chart for confirmation.
-5. The record is saved as ISO 19139 and the user returns to the portal to finish the upload.
-
-## Links
-
-- DIWA Upload Portal: https://fip-86-50-231-86.kaj.poutavm.fi/
-- GitHub: DigitalWaters-fi
-- GDAL: https://gdal.org/en/stable/
-- exif: https://exif.readthedocs.io/en/latest/usage.html
-
-**Status:** working skeleton. Gap detection, the validation gate, storage, versioning and the
-OpenAPI docs are implemented. Inference, XML serialisation, schema validation and identifier
-assignment are stubs owned by other tasks (see [Who owns what](#who-owns-what)). Until they
-are replaced, `/infer/` and any submission that passes gap detection return **501**.
-
-## How it fits together
-
 ```
-upload -> /infer/ -> draft record + gap report
-                        |
- form/QAQC screen edits the record (tasks 3, 4)
-                        |
-         /validate/ or /submit/  ->  services.check_record():
-                                       1. find_gaps(record)
-                                       2. to_xml(record)        (pygeometa, task 5)
-                                       3. validate_xml(xml)     (XSD, task 5)
-                        |
- /submit/ only, if the checks pass:
-     assign_identifier(record)     (task 6)  -> distribution info
-     check_record again (the XML now includes the identifier)
-     store_record(...)             (task 8)  -> one transaction
+ ┌─────────────────────────┐
+ │  DIWA Upload Portal     │
+ │  [ Upload ] button      │
+ └───────────┬─────────────┘
+             │ 1. user clicks Upload -> redirected to our interface
+             ▼
+ ┌─────────────────────────┐
+ │  Our interface          │   not in this repo yet (tasks 3 & 4)
+ │  file picker + form     │   to be built against openapi.yaml
+ └───────────┬─────────────┘
+             │ 2. POST /api/v1/infer/   (multipart file)
+             ▼
+ ┌──────────────────────────────────────────────────────────┐
+ │  Django REST API   (api/views.py -> api/services.py)     │
+ │                                                          │
+ │   3. Inference engine  (api/metadata_engine/)            │
+ │      ├─ rasters: GDAL band statistics                    │
+ │      ├─ vector / tabular: GDAL-OGR, CSV/Excel parsing,   │
+ │      │   filename mining -> CRS, bbox, dates, keywords   │
+ │      └─ every field tagged "inferred" or "missing"       │
+ │                                                          │
+ │   -> draft record + gap report returned to the interface │
+ └───────────┬──────────────────────────────────────────────┘
+             │ 4. user corrects wrong guesses, fills the gaps
+             │    (interface can call POST /validate/ as often as it likes)
+             ▼
+ ┌─────────────────────────┐
+ │  Confirmation popup     │   not in this repo yet (task 4)
+ │  map, dates + timezone, │   user confirms before submitting
+ │  value distribution     │
+ └───────────┬─────────────┘
+             │ 5. POST /api/v1/submit/   { record, qaqc_confirmed }
+             ▼
+ ┌──────────────────────────────────────────────────────────┐
+ │  Validation gate  (services.check_record)                │
+ │   a. gap detection        all required fields present?   │
+ │   b. record -> ISO 19139 XML                             │
+ │   c. XML -> XSD schema validation                        │
+ │   fail -> 422, nothing stored                            │
+ │                                                          │
+ │  assign_identifier()   identifier + access URL           │
+ │  re-run the gate       (XML now contains the identifier) │
+ │  store_record()        ONE transaction:                  │
+ │       record + version + provenance tags + QAQC          │
+ └───────────┬──────────────────────────────────────────────┘
+             │ 6. 201 { record_id, identifier, access_url }
+             ▼
+ ┌─────────────────────────┐
+ │  Back to DIWA Portal    │   not started
+ │  finish upload          │   data file goes to the returned access_url
+ └─────────────────────────┘
+
+  Storage: PostgreSQL + PostGIS (Docker)
 ```
 
-`/validate/` and `/submit/` call the same `check_record()`, so API clients cannot bypass gap
-detection or schema validation. Views contain no business logic; they call functions in
-`api/services.py`.
+### Step by step
+
+| # | Where | What happens |
+|---|-------|--------------|
+| 1 | Portal | Upload button redirects the user to this service's interface. |
+| 2 | Interface -> API | File is sent to `POST /api/v1/infer/`. Checks: login, max 200 MB, extension allow-list. The file is written to a temp dir and deleted afterwards; **only metadata is kept**. |
+| 3 | Engine | `infer_metadata()` extracts what it can with GDAL/OGR. `detect_gaps()` marks each field `inferred` or `missing`. The adapter converts the result to the API record format. |
+| 4 | Interface | User sees the pre-filled form with gaps highlighted. `POST /validate/` returns `is_valid`, `gap_report` and `schema_errors` without storing anything. |
+| 5 | Interface | Confirmation popup shows location, dates/timezone and value distribution. The user confirms. |
+| 6 | API | `POST /api/v1/submit/` runs the same gate as `/validate/`, so API clients cannot skip gap detection or schema validation. Then it assigns an identifier and stores everything atomically. |
+| 7 | Portal | User returns to the portal to finish the upload, using the `access_url` from step 6. |
+
+`/validate/` and `/submit/` call the same `check_record()`. Views contain no business logic;
+they call functions in `api/services.py`. If fields are missing, the XML is not generated,
+so an empty `schema_errors` then means the schema check was skipped, not that it passed.
+
+---
+
+## Plan and status
+
+**Status as of 30 Nov 2026 (commit `b6f483c`).** The inference engine and the XML
+generation/validation steps were run against sample files. The API and storage layers are
+covered by the automated tests in `api/tests.py`, which replace the engine with fakes.
+
+Status values: **Implemented**, **Partial** (works, with limits noted), **Placeholder**,
+**Not in this repo yet**, **Not started**.
+
+### General plan
+
+| Stage | Status | Notes |
+|-------|--------|-------|
+| 1. Portal upload button -> our interface | Not started | No redirect or integration with the portal. |
+| 2. File upload to the service | Implemented | `POST /infer/`: authentication, 200 MB limit, extension allow-list, sanitised temp file. |
+| 3. Engine infers metadata | Partial | Vector and tabular files give CRS, bbox, dates, keywords and statistics. Rasters give band statistics only. See [Metadata inference](#metadata-inference). |
+| 4. User reviews and fills gaps | Partial | API side implemented (gap report, `/validate/`). Form UI not in this repo yet. |
+| 5. Visual confirmation popup | Partial | Storage side implemented (`QAQCConfirmation`, `qaqc_confirmed` flag). Popup UI not in this repo yet. The flag is stored but not enforced. |
+| 6. Save as ISO 19139 | Partial | XML is generated, passes XSD validation, and is stored with versioning and provenance. Some required fields do not reach the XML yet; see [Current behaviour and limitations](#current-behaviour-and-limitations). |
+| 7. Finish upload back on the portal | Not started | No return redirect, no hand-off to the portal, and nothing uploads the data file to the `access_url`. |
+
+### Who owns what
+
+Task numbers are the team's. Functions live in `api/services.py` and are wired to their
+implementations (`engine_adapters.py`, `identifiers.py`, `storage.py`). Keep the signatures;
+the docstrings in `services.py` are the contract.
+
+| Task | Component / function | Status | Notes |
+|------|----------------------|--------|-------|
+| 1 Inference | `infer(path, ext)`; owns `SUPPORTED_EXTENSIONS` | Partial | Returns a draft record dict; raises `UnreadableFile` for corrupt input. Rasters: statistics only. EXIF not implemented. |
+| 3 Form | none (UI) | Not in this repo yet | Build against `openapi.yaml`; ask the API for gaps rather than keeping a separate required-field list. |
+| 4 QAQC screen | none (UI) | Not in this repo yet | Map, dates + timezone, value chart. Should fill `QAQCConfirmation.checks`. |
+| 5 Schema validation | `to_xml(record)`, `validate_xml(xml)` | Partial | ISO 19139 XML (pygeometa) and XSD validation both run. See limitations on which fields reach the XML. |
+| 6 Identifier and URL | `assign_identifier(record)` | Placeholder | See [Current behaviour and limitations](#current-behaviour-and-limitations). Only `identifiers.py` needs to change to switch mechanism. |
+| 7 API | views, serializers, OpenAPI | Implemented | |
+| 8 Storage | `store_record(...)`, models | Implemented | PostgreSQL/PostGIS, one transaction. |
+
+To change the record format, edit `api/serializers.py` and tell the group, because the form,
+the QAQC screen and the engine adapter all build on it.
+
+---
+
+## What works today
+
+- Authenticated REST API with Swagger UI and a generated OpenAPI file (`openapi.yaml`)
+- File upload with a 200 MB limit, an extension allow-list and sanitised temp-file handling; the uploaded file is not kept
+- Inference from vector files (`.geojson`, `.json`, `.kml`, zipped shapefiles) and tabular files with lat/lon columns (`.csv`, `.txt`, `.xls`, `.xlsx`): title (from filename), keywords (from column/attribute names), CRS, bounding box, temporal extent, format, geometry type and numeric statistics. Checked on small CSV and GeoJSON test files.
+- Raster band statistics (min, max, mean, nodata per band), checked on the two GeoTIFFs in `samples/`
+- Every value tagged `inferred` or `user` (provenance)
+- Gap detection against a fixed list of required fields
+- ISO 19139 XML generation and XSD validation (bundled ISO 19139 / GML / XLink schemas). Checked on the team's `filled_example.json` and on a record built through the API adapter; both validate.
+- One validation gate shared by `/validate/` and `/submit/`
+- Atomic storage in PostgreSQL/PostGIS: record, immutable version history, provenance tags, QAQC confirmation, spatial footprint
+- Paginated record retrieval and a read-only Django admin
+- Docker setup (PostGIS + Django)
+- Automated API tests (`api/tests.py`) for authentication, inference, validation, the submit gate, storage and retrieval; the engine is replaced by fakes in these tests
+
+---
+
+## Current behaviour and limitations
+
+These are the facts a reader of the code would otherwise have to discover.
+
+**Inference**
+- Raster files return band statistics only. CRS, bounding box, dates, title and format are not extracted from rasters and appear as gaps.
+- The engine never returns a time zone, so `temporal_extent.timezone` (a required field) is always filled in by the user.
+- `.nc`, `.hdf` and `.hdf5` are accepted and go through the same GDAL raster path as GeoTIFF. They have not been tried.
+- `exif` is listed in `requirements.txt` but no code uses it; image/EXIF inference is not implemented.
+- A standalone `.shp` is rejected; shapefiles must be uploaded in a `.zip`.
+- The two Datastream samples in `samples/` (an `.xlsx` and a `.zip` of CSV files) are currently rejected as unreadable: the spreadsheet has no recognisable lat/lon columns, and the zip holds no vector dataset.
+
+**ISO 19139 output**
+- With the default mapper (`USE_ENGINE_MAPPER = True`), the XML is schema-valid but does **not** contain `topic_category`, `lineage`, `temporal_extent` or the time zone, even though gap detection requires them and the user supplies them. Title, abstract, keywords, bounding box, contact email and distribution info are written.
+- The alternative mapper (`USE_ENGINE_MAPPER = False`, `api/mcf.py`) is meant to cover those fields, but currently fails with an error (`'dict object' has no attribute 'dates'`).
+- Author and contact organisation/name/role, rights, format version and similar fields are written as blank or default values (`ENGINE_DEFAULTS` in `engine_adapters.py`). The dataset date is a placeholder (today's date).
+
+**Submission and storage**
+- `qaqc_confirmed` is stored with the record history but is not required to submit.
+- A successful submit becomes `APPROVED` immediately; there is no review step.
+- Records can only be read by logged-in users.
+- The identifier is `diwa:<uuid>` and the access URL is built from an Allas-style bucket URL (`https://a3s.fi/<bucket>/<uuid>/data.zip`) with a placeholder bucket. The final identifier mechanism (DOI, Handle, URN) has not been chosen. The uploader must store the data file under exactly this object key.
+- Bounding boxes that cross the antimeridian are stored without a footprint polygon.
+
+**Deployment**
+- Settings are for development (`DEBUG = True`, `ALLOWED_HOSTS = []`, default `SECRET_KEY`). No authentication class beyond Django's defaults is configured in `REST_FRAMEWORK`. Not production-ready.
+
+---
 
 ## Setup
 
@@ -84,7 +215,10 @@ Python, GDAL, GEOS or PostGIS on your computer.
 
    Log in at `/admin/` first. All endpoints require authentication.
 
-#### commands
+GDAL is installed by the `Dockerfile` to match the system `libgdal`, which is why it is
+commented out in `requirements.txt`.
+
+#### Commands
 
 | Task | Command |
 |---|---|
@@ -134,6 +268,7 @@ Use this if you prefer your own Python environment. The database still runs in D
    ```bash
    python3 -m venv env && source env/bin/activate
    python3 -m pip install -r requirements.txt
+   python3 -m pip install GDAL=="$(gdal-config --version)"   # must match the system libgdal
    ```
 
 4. Set the environment variables in every new terminal:
@@ -155,14 +290,17 @@ Use this if you prefer your own Python environment. The database still runs in D
 - API docs (Swagger UI): http://127.0.0.1:8000/api/v1/docs/
 - OpenAPI file: `python3 manage.py spectacular --validate --file openapi.yaml`
 
-### 6. Tests
+### Tests
 
 ```bash
 python3 manage.py test api
 ```
 
-The tests replace the other tasks' functions with fakes, so they run without those tasks.
-Django creates and deletes a temporary `test_diwa` database.
+The API tests replace the engine functions with fakes, so they run without the engine
+working. Django creates and deletes a temporary `test_diwa` database. The engine has no
+automated tests yet (`api/metadata_engine/tests.py` is empty).
+
+---
 
 ## Endpoints
 
@@ -170,84 +308,26 @@ All endpoints require authentication (session login, or HTTP basic auth for scri
 
 | Method and path | Purpose | Responses |
 |---|---|---|
-| `POST /api/v1/infer/` | Upload a file (multipart `file`), get a draft record and gap report. Fields it fills are tagged `inferred`. | 200, 400 (bad or unsupported file), 413, 501 |
-| `POST /api/v1/validate/` | Body `{"record": {...}}`. Returns `is_valid`, `gap_report`, `schema_errors`. Always 200 so forms can render the result. | 200, 501 |
-| `POST /api/v1/submit/` | Body `{"record": {...}, "qaqc_confirmed": bool}`. Runs the same checks, assigns an identifier, stores the record. | 201, 422 (gaps or schema errors; nothing stored), 501 |
-| `GET /api/v1/records/` | Approved records, paginated (50 per page, `?page=`, `?page_size=`). | 200 |
-| `GET /api/v1/records/<uuid>/` | One approved record. | 200, 404 |
+| `POST /api/v1/infer/` | Upload a file (multipart `file`), get a draft record and gap report. Fields it fills are tagged `inferred`. | 200, 400 (bad, unreadable or unsupported file), 413 (too large) |
+| `POST /api/v1/validate/` | Body `{"record": {...}}`. Returns `is_valid`, `gap_report`, `schema_errors`. Always 200 so forms can render the result. | 200 |
+| `POST /api/v1/submit/` | Body `{"record": {...}, "qaqc_confirmed": bool}`. Runs the same checks, assigns an identifier, stores the record. | 201 (returns `record_id`, `version`, `identifier`, `access_url`), 422 (gaps or schema errors; nothing stored) |
+| `GET /api/v1/records/` | Approved records, newest first, paginated (50 per page, `?page=`, `?page_size=` up to 200). | 200 |
+| `GET /api/v1/records/<uuid>/` | One approved record by its UUID (the `record_id` from `/submit/`, not the `diwa:` identifier). | 200, 404 |
+| `GET /api/v1/docs/` | Swagger UI. | |
+| `GET /api/v1/schema/` | OpenAPI description. | |
+
+---
 
 ## Record format
 
-Defined in `api/serializers.py` (`MetadataContentSerializer`); this is the contract between the
-API, the form, the QAQC screen and the pipeline. Every field is optional in the serializer;
-completeness is enforced by gap detection.
+Defined in `api/serializers.py` (`MetadataContentSerializer`); this is the contract between
+the API, the form, the QAQC screen and the pipeline. Every field is optional in the
+serializer; completeness is enforced by gap detection.
 
 | Field | Notes |
 |---|---|
 | `title`, `abstract`, `lineage` | text |
 | `contact_email` | email |
-| `topic_category` | one of the 19 ISO `MD_TopicCategoryCode` values |
-| `keywords` | list of `{keyword, thesaurus (default "GEMET"), uri}` |
-| `crs` | e.g. `EPSG:3067` |
-| `bounding_box_bbox` | `[west, south, east, north]`, WGS84 lon/lat |
-| `temporal_extent` | `{start, end, timezone}`, datetimes with an IANA time zone |
-| `statistics` | `{min, max, mean, nodata}` |
-| `provenance` | `{field: "inferred" \| "user"}` |
-| `distribution` | `{identifier, access_url}`, read-only, set by the server on submit |
-
-Fields required by gap detection are listed in `REQUIRED_FIELDS` in `api/services.py`
-(dotted paths, e.g. `temporal_extent.start`). The form should ask the API for gaps rather than
-keep its own list.
-
-## Storage (task 8, PostgreSQL/PostGIS)
-
-PostGIS tables in `api/models.py`:
-
-- `MetadataRecord`: the current state of one dataset's metadata record
-- `RecordVersion`: an immutable snapshot of the record at one version number
-- `ProvenanceTag`: for one field in one version: was it inferred from the file or typed by a user?
-- `QAQCConfirmation`: a user's confirmation of one version on the QAQC screen (who, when, what)
-
-`store_record()` (`api/storage.py`) writes all of these in one transaction.
-
-## Who owns what
-
-Each stub lives in `api/services.py` and raises `NotYetImplemented` (HTTP 501) until replaced.
-Keep the signature; the docstring in the file is the full contract.
-
-| Task | Function | Returns |
-|---|---|---|
-| 1 Inference | `infer(path, ext)` | draft record dict; raise `UnreadableFile` for corrupt input. Also owns `SUPPORTED_EXTENSIONS`. |
-| 5 Schema validation | `to_xml(record)` | ISO 19139 XML string (pygeometa) |
-| 5 Schema validation | `validate_xml(xml)` | list of error strings, empty if valid. Use a hardened XML parser. |
-| (6 Identifier and URL | `assign_identifier(record)` | `{"identifier": ..., "access_url": ...}`) |
-| 3 Form, 4 QAQC screen | none | build against `openapi.yaml`; call the API |
-| 7 API, 8 Storage | everything else | done in this repository |
-
-To change the record format, edit `serializers.py` --> tell the group because everyone builds on it.
-
-## API documentation (OpenAPI and Swagger UI)
-
-The API is documented with OpenAPI. The description is generated automatically from the serializers and views by
-`drf-spectacular`, so it always matches the code.
-
-- **OpenAPI file:** `GET /api/v1/schema/` returns the description of every endpoint: the
-  URLs, the fields each one accepts and returns, and the possible responses (200, 400,
-  422, 501,...). To save it as a file, run:
-  `python3 manage.py spectacular --validate --file openapi.yaml`.
-  Other teams can read this file, or generate client code from it, without running the server.
-
-- **Swagger UI:** `http://127.0.0.1:8000/api/v1/docs/` shows the same description as an
-  interactive web page. Each endpoint can be expanded to see its fields and example
-  responses. Click **Try it out** and **Execute** to send a real request to the running
-  server and see the response. Log in at `/admin/` first, or use the **Authorize** button,
-  because all endpoints require authentication.
-
-Swagger UI only works while the server is running. The committed `openapi.yaml` is the
-version of the documentation to share with the group.
-
-## Open questions
-
-1. Must API submissions include a QAQC confirmation? `qaqc_confirmed` is stored but not enforced.
-2. Should approved records be readable without logging in? Currently login is required.
-3. Does a successful submit become `APPROVED` immediately, or is there a review step first?
+| `topic_category` | one of the 19 ISO `MD_TopicCategoryCode` values, e.g. `elevation`, `farming` |
+| `keywords` | list of `{keyword, thesaurus (default "GEMET"), uri (optional)}` |
+| `crs` | e.g.
