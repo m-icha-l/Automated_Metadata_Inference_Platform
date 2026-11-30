@@ -45,6 +45,7 @@ SUPPORTED_EXTENSIONS = {
     ".zip", ".geojson", ".json", ".kml",
     ".csv", ".txt", ".xls", ".xlsx",
     ".tif", ".tiff", ".asc", ".hdf", ".hdf5", ".nc",
+    ".las", ".laz",  # point clouds
 }
 
 
@@ -67,7 +68,7 @@ def find_gaps(record: dict) -> list:
 class CheckResult:
     gaps: list = field(default_factory=list)
     schema_errors: list = field(default_factory=list)
-    xml: str = None
+    xml: str | None = None  # None when gaps stop the check before XML is built
 
     @property
     def is_valid(self) -> bool:

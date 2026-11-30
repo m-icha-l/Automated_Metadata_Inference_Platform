@@ -12,6 +12,7 @@ SUPPORTED_FILE_EXTENSIONS = [
     ".csv", ".txt", ".xls", ".xlsx",
     ".tif", ".tiff", ".asc",
     ".hdf", ".hdf5", ".nc",
+    ".las", ".laz",
     ]
 
 def infer_metadata(file_path):

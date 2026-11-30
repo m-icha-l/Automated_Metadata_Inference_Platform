@@ -4,8 +4,10 @@ from osgeo import gdal
 
 try:
     from .vector_extraction import extract_vector_fields, is_vector_or_tabular
+    from .pointcloud_extraction import extract_pointcloud_fields, is_pointcloud
 except ImportError:
     from vector_extraction import extract_vector_fields, is_vector_or_tabular
+    from pointcloud_extraction import extract_pointcloud_fields, is_pointcloud
 
 gdal.UseExceptions()
 
@@ -16,7 +18,11 @@ def extract_metadata(file_path):
     vector_fields = {}
     band_statistics = []
 
-    if is_vector_or_tabular(file_path):
+    if is_pointcloud(file_path):
+        # Same field names as the vector extractor, so it is merged the same way.
+        vector_fields = extract_pointcloud_fields(file_path)
+        band_statistics = vector_fields.get("band_statistics", [])
+    elif is_vector_or_tabular(file_path):
         vector_fields = extract_vector_fields(file_path)
         band_statistics = vector_fields.get("band_statistics", [])
     else:
@@ -45,7 +51,7 @@ def extract_metadata(file_path):
         "rights": "",
         "url": "",
         "status": "",
-        "identification_creation": "",
+        "identification_creation": vector_fields.get("identification_creation", ""),
         "keywords": vector_fields.get("keywords", []),
         "crs": vector_fields.get("crs", ""),
         "bbox": vector_fields.get("bbox", []),
@@ -65,7 +71,7 @@ def extract_metadata(file_path):
 
         # Distribution
         "format": vector_fields.get("format", ""),
-        "format_version": "",
+        "format_version": vector_fields.get("format_version", ""),
         "distribution_url": "",
         "distribution_type": "",
         "distribution_name": "",
