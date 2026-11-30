@@ -5,3 +5,4 @@ env/
 .env
 db.sqlite3
 .DS_Store
+samples/NEON-DS-Sample-LiDAR-Point-Cloud.las
