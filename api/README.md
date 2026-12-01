@@ -98,17 +98,3 @@ reads a JSON file. The engine's imports were adjusted.
 `USE_ENGINE_MAPPER = True` in `engine_adapters.py` selects the engine's mapper for XML. Setting
 it to `False` uses `mcf.py` instead, which also writes temporal extent, topic category, lineage
 and keyword thesauri to the XML.
-
-### GDAL fallback for CRS and bounding box
-
-The engine does not extract the coordinate system or bounding box yet. When they are missing,
-`infer()` calls `_georeference()`, which opens the raster with GDAL, reads its coordinate
-system and corners, and converts the corners to a WGS84 bounding box. If the file has no
-location information, or anything fails, it returns nothing and the fields stay in the gap
-report. When the engine extracts these itself, the fallback is simply not used.
-
-Check that it works in your setup:
-
-```bash
-docker compose exec web python manage.py shell -c "from api.engine_adapters import _georeference; print(_georeference('LisbonElevation.tif'))"
-```
