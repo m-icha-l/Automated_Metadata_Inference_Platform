@@ -8,6 +8,11 @@ from pathlib import Path
 import numpy as np
 from osgeo import gdal, ogr, osr
 
+try:
+    from .histogram import compute_histogram
+except ImportError:
+    from histogram import compute_histogram
+
 gdal.UseExceptions()
 
 GIS_VECTOR_EXTENSIONS = {".shp", ".geojson", ".json", ".kml"}
@@ -151,6 +156,7 @@ def _compute_numeric_stats(columns: dict[str, list]) -> list[dict]:
                 "max": float(np.max(arr)),
                 "mean": float(np.mean(arr)),
                 "nodata": detected_sentinel if detected_sentinel is not None else float(nodata_count),
+                "histogram": compute_histogram(arr),
             })
     return stats
 

@@ -52,6 +52,10 @@ def check(path: Path, with_crs: bool) -> None:
     assert "ground" in value("keywords") and "building" in value("keywords")
     stats = value("band_statistics")[0]
     assert 10 <= stats["min"] < stats["mean"] < stats["max"] <= 60
+    hist = stats["histogram"]
+    assert len(hist["bin_edges"]) == len(hist["counts"]) + 1 == 21
+    assert sum(hist["counts"]) == 5000, "every point must land in a bin"
+    assert record["statistics"]["histogram"] == hist
     if with_crs:
         assert value("crs") == "EPSG:3067", value("crs")
         west, south, east, north = value("bbox")

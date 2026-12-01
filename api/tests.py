@@ -112,6 +112,28 @@ class ValidateTests(ApiTestBase):
         self.assertTrue(response.data["is_valid"])
 
 
+class HistogramTests(ApiTestBase):
+    """The value histogram for the QAQC screen must survive validation and storage."""
+
+    HISTOGRAM = {"bin_edges": [0.0, 4.0, 8.0, 12.0], "counts": [5, 3, 1]}
+
+    def record_with(self, histogram):
+        return {**VALID_RECORD,
+                "statistics": {**VALID_RECORD["statistics"], "histogram": histogram}}
+
+    def test_histogram_is_stored_with_the_record(self):
+        response = self.submit(self.record_with(self.HISTOGRAM), qaqc_confirmed=True)
+        self.assertEqual(response.status_code, 201, response.data)
+        stored = MetadataRecord.objects.get().content["statistics"]["histogram"]
+        self.assertEqual(stored, self.HISTOGRAM)
+
+    def test_mismatched_histogram_is_rejected(self):
+        bad = {"bin_edges": [0.0, 4.0], "counts": [5, 3, 1]}  # needs one more edge than counts
+        response = self.client.post("/api/v1/validate/", {"record": self.record_with(bad)},
+                                    format="json")
+        self.assertEqual(response.status_code, 400)
+
+
 class SubmitGateTests(ApiTestBase):
     """Submission must not bypass gap detection or schema validation."""
 

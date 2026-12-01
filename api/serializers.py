@@ -36,11 +36,26 @@ class TemporalExtentSerializer(serializers.Serializer):
         return attrs
 
 
+class HistogramSerializer(serializers.Serializer):
+    """Value distribution for the QAQC screen. counts[i] is the number of values
+    between bin_edges[i] and bin_edges[i+1], so there is one more edge than count."""
+    bin_edges = serializers.ListField(child=serializers.FloatField(), min_length=2)
+    counts = serializers.ListField(child=serializers.IntegerField(min_value=0), min_length=1)
+
+    def validate(self, data):
+        if len(data["bin_edges"]) != len(data["counts"]) + 1:
+            raise serializers.ValidationError("bin_edges must have one more item than counts")
+        if any(b <= a for a, b in zip(data["bin_edges"], data["bin_edges"][1:])):
+            raise serializers.ValidationError("bin_edges must be increasing")
+        return data
+
+
 class StatisticsSerializer(serializers.Serializer):
     min = serializers.FloatField(required=False, allow_null=True)
     max = serializers.FloatField(required=False, allow_null=True)
     mean = serializers.FloatField(required=False, allow_null=True)
     nodata = serializers.FloatField(required=False, allow_null=True)
+    histogram = HistogramSerializer(required=False)
 
 
 class DistributionSerializer(serializers.Serializer):

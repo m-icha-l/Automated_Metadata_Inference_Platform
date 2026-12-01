@@ -17,8 +17,10 @@ from osgeo import osr
 
 try:
     from .vector_extraction import _crs_code, _mine_filename_metadata, _wgs84_srs
+    from .histogram import HISTOGRAM_BINS, as_dict, histogram_edges
 except ImportError:
     from vector_extraction import _crs_code, _mine_filename_metadata, _wgs84_srs
+    from histogram import HISTOGRAM_BINS, as_dict, histogram_edges
 
 osr.UseExceptions()
 
@@ -124,17 +126,25 @@ def _wgs84_bbox(srs: osr.SpatialReference, mins, maxs) -> list:
     return [min(lons), min(lats), max(lons), max(lats)]
 
 
-def _point_statistics(reader, point_count: int) -> tuple[float | None, list[int]]:
-    """Mean elevation and the classification codes present, in one chunked pass."""
+def _point_statistics(reader, point_count: int, z_min: float, z_max: float
+                      ) -> tuple[float | None, list[int], dict]:
+    """Mean elevation, classification codes present and an elevation histogram,
+    in one chunked pass. The bins come from the header's z range, so each chunk
+    can add its counts without holding all points in memory."""
     if point_count == 0 or point_count > MAX_POINTS_FOR_STATS:
-        return None, []
+        return None, [], {}
 
+    edges = histogram_edges(z_min, z_max, HISTOGRAM_BINS)
+    counts = np.zeros(HISTOGRAM_BINS, dtype=np.int64)
     z_sum = 0.0
     classes = set()
     for chunk in reader.chunk_iterator(CHUNK_SIZE):
-        z_sum += float(np.sum(chunk.z, dtype=np.float64))
+        z = np.asarray(chunk.z, dtype=np.float64)
+        z_sum += float(z.sum())
+        # Clip so points that fall a rounding error outside the header range still count.
+        counts += np.histogram(np.clip(z, edges[0], edges[-1]), bins=edges)[0]
         classes.update(int(c) for c in np.unique(np.asarray(chunk.classification)))
-    return z_sum / point_count, sorted(classes)
+    return z_sum / point_count, sorted(classes), as_dict(edges, counts)
 
 
 def extract_pointcloud_fields(file_path: str) -> dict:
@@ -150,7 +160,8 @@ def extract_pointcloud_fields(file_path: str) -> dict:
         crs_str = _crs_code(srs) if srs is not None else ""
         bbox = _wgs84_bbox(srs, header.mins, header.maxs) if srs is not None else []
 
-        z_mean, classes = _point_statistics(reader, point_count)
+        z_mean, classes, z_histogram = _point_statistics(
+            reader, point_count, float(header.mins[2]), float(header.maxs[2]))
 
     class_names = [ASPRS_CLASSES[c] for c in classes if c in ASPRS_CLASSES]
     keywords = ["point cloud", "lidar"] + class_names
@@ -178,6 +189,7 @@ def extract_pointcloud_fields(file_path: str) -> dict:
             "max": float(header.maxs[2]),
             "mean": z_mean,
             "nodata": None,
+            "histogram": z_histogram,
         }],
         "point_count": point_count,
         "point_format": int(header.point_format.id),

@@ -5,9 +5,11 @@ from osgeo import gdal
 try:
     from .vector_extraction import extract_vector_fields, is_vector_or_tabular
     from .pointcloud_extraction import extract_pointcloud_fields, is_pointcloud
+    from .histogram import compute_histogram
 except ImportError:
     from vector_extraction import extract_vector_fields, is_vector_or_tabular
     from pointcloud_extraction import extract_pointcloud_fields, is_pointcloud
+    from histogram import compute_histogram
 
 gdal.UseExceptions()
 
@@ -91,17 +93,19 @@ def extract_band_statistics(dataset):
         band = dataset.GetRasterBand(band_number)
         nodata = band.GetNoDataValue()
 
-        array = band.ReadAsArray()
-        min_val = float(np.min(array))
-        max_val = float(np.max(array))
-        mean = float(np.mean(array))
+        # Leave nodata and NaN pixels out, or e.g. -9999 becomes the minimum.
+        array = band.ReadAsArray().astype(np.float64)
+        valid = array[np.isfinite(array)]
+        if nodata is not None:
+            valid = valid[valid != nodata]
 
         bands.append({
             "band": band_number,
-            "min": min_val,
-            "max": max_val,
-            "mean": mean,
+            "min": float(np.min(valid)) if valid.size else None,
+            "max": float(np.max(valid)) if valid.size else None,
+            "mean": float(np.mean(valid)) if valid.size else None,
             "nodata": nodata,
+            "histogram": compute_histogram(valid),
         })
 
     return bands

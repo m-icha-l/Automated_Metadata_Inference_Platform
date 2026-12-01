@@ -90,6 +90,8 @@ def engine_to_record(raw: dict) -> dict:
             key: (float(first[key]) if first.get(key) is not None else None)
             for key in ("min", "max", "mean", "nodata")
         }
+        if first.get("histogram"):  # for the QAQC screen's histogram / box plot
+            record["statistics"]["histogram"] = first["histogram"]
 
     return record
 
