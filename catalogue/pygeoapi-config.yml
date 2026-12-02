@@ -1,0 +1,86 @@
+# Task 9: pygeoapi serving published DIWA metadata records as OGC API - Records.
+# Runs as the `catalogue` service in docker-compose.yml: http://localhost:5050
+# The records come from the `catalogue_record` view (api/migrations/0004_catalogue_view.py),
+# read through the provider in catalogue/diwa_records.py.
+
+server:
+  bind:
+    host: 0.0.0.0
+    port: 80
+  url: http://localhost:5050          # public address of the catalogue
+  mimetype: application/json; charset=UTF-8
+  encoding: utf-8
+  languages:
+    - en-US
+  cors: true                          # lets the search UI (task 10) call it from the browser
+  pretty_print: true
+  limits:
+    default_items: 20
+    max_items: 100
+  map:
+    url: https://tile.openstreetmap.org/{z}/{x}/{y}.png
+    attribution: '&copy; <a href="https://openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+
+logging:
+  level: ERROR
+
+metadata:
+  identification:
+    title:
+      en: DIWA metadata catalogue
+    description:
+      en: Published ISO 19139 metadata records from the DIWA DataLake
+    keywords:
+      en:
+        - metadata
+        - catalogue
+        - DIWA
+    keywords_type: theme
+    terms_of_service: https://creativecommons.org/licenses/by/4.0/
+    url: https://github.com/m-icha-l/Automated_Metadata_Inference_Platform
+  license:
+    name: CC-BY 4.0 license
+    url: https://creativecommons.org/licenses/by/4.0/
+  provider:
+    name: DIWA
+    url: https://fip-86-50-231-86.kaj.poutavm.fi/
+  contact:                            # TODO: replace with the DIWA team's real contact
+    name: DIWA 
+    position: Metadata catalogue
+    country: Finland
+    url: https://fip-86-50-231-86.kaj.poutavm.fi/
+    role: pointOfContact
+
+resources:
+  metadata:
+    type: collection
+    title: DIWA metadata records
+    description: Published, schema-validated ISO 19139 metadata records
+    keywords:
+      - metadata
+      - ISO 19139
+    links:
+      - type: text/html
+        rel: canonical
+        title: DIWA Upload Portal
+        href: https://fip-86-50-231-86.kaj.poutavm.fi/
+    extents:
+      spatial:
+        bbox: [-180, -90, 180, 90]
+        crs: http://www.opengis.net/def/crs/OGC/1.3/CRS84
+    providers:
+      - type: record
+        name: diwa_records.DiwaRecordsProvider
+        data:
+          host: ${DB_HOST}
+          port: 5432
+          dbname: ${DB_NAME}
+          user: ${DB_USER}
+          password: ${DB_PASSWORD}
+          search_path: [public]
+        table: catalogue_record
+        id_field: id
+        geom_field: footprint
+        time_field: time_start
+        # Where the browser reaches the Django API, for each record's ISO XML link.
+        django_url: http://localhost:8000

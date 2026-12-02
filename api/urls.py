@@ -9,6 +9,7 @@ from .views import (
     SubmitMetadataView,
     RecordListView,
     RecordDetailView,
+    RecordXmlView,
 )
 
 urlpatterns = [
@@ -21,6 +22,7 @@ urlpatterns = [
     # 4. Record retrieval
     path('records/', RecordListView.as_view(), name='api-record-list'),
     path('records/<uuid:record_id>/', RecordDetailView.as_view(), name='api-record-detail'),
+    path('records/<uuid:record_id>/xml/', RecordXmlView.as_view(), name='api-record-xml'),
     # OpenAPI schema and Swagger UI
     path('schema/', SpectacularAPIView.as_view(), name='schema'),
     path('docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='docs'),

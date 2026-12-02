@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -204,4 +205,44 @@ class RetrievalTests(ApiTestBase):
         detail = self.client.get(f"/api/v1/records/{record_id}/")
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.data["record"]["title"], "Test lake survey")
-        
+
+
+class CatalogueTests(ApiTestBase):
+    """Task 9: the catalogue_record view pygeoapi serves, and the public XML link."""
+
+    def catalogue_rows(self):
+        with connection.cursor() as cur:
+            cur.execute("SELECT id, title, keywords, time_start, time_end, search_text, "
+                        "ST_AsText(footprint) FROM catalogue_record")
+            return cur.fetchall()
+
+    def test_published_record_appears_in_catalogue(self):
+        self.submit(VALID_RECORD)
+        rows = self.catalogue_rows()
+        self.assertEqual(len(rows), 1)
+        record_id, title, keywords, start, end, search_text, footprint = rows[0]
+        self.assertEqual(record_id, str(MetadataRecord.objects.get().id))
+        self.assertEqual(title, "Test lake survey")
+        self.assertEqual(keywords, ["lakes"])
+        self.assertEqual((start.year, start.month, end.day), (2025, 6, 30))
+        self.assertIn("lakes", search_text)
+        self.assertIn("depth measurements", search_text)  # abstract, lower-cased
+        self.assertTrue(footprint.startswith("POLYGON"))
+
+    def test_unpublished_record_is_not_in_catalogue(self):
+        self.submit(VALID_RECORD)
+        MetadataRecord.objects.update(status="PENDING_REVIEW")
+        self.assertEqual(self.catalogue_rows(), [])
+
+    def test_xml_is_public_for_published_records(self):
+        self.submit(VALID_RECORD)
+        record_id = MetadataRecord.objects.get().id
+        anonymous = APIClient()
+        response = anonymous.get(f"/api/v1/records/{record_id}/xml/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/xml; charset=utf-8")
+        self.assertEqual(response.content, b"<xml/>")  # to_xml is faked in ApiTestBase
+
+        MetadataRecord.objects.update(status="PENDING_REVIEW")
+        self.assertEqual(anonymous.get(f"/api/v1/records/{record_id}/xml/").status_code, 404)
+

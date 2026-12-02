@@ -1,4 +1,4 @@
-# DIWA Metadata API (tasks 7 and 8)
+# DIWA Metadata API
 
 Django REST API and PostgreSQL/PostGIS storage for the DIWA Upload Portal. A user uploads a
 geospatial file, gets a draft ISO 19139 metadata record and a list of missing fields, completes

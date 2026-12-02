@@ -32,6 +32,32 @@ services:
       - DB_HOST=db
       - DB_USER=postgis
       - DB_NAME=diwa
+    healthcheck:
+      # Healthy once migrations are done and the server answers.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/admin/login/')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  # Task 9: OGC API - Records catalogue of published records (pygeoapi).
+  catalogue:
+    image: geopython/pygeoapi:0.23.5
+    container_name: diwa-catalogue
+    ports:
+      - "5050:80"
+    volumes:
+      - ./catalogue/pygeoapi-config.yml:/pygeoapi/local.config.yml:ro
+      - ./catalogue:/catalogue:ro
+    environment:
+      - PYTHONPATH=/catalogue
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_HOST=db
+      - DB_USER=postgis
+      - DB_NAME=diwa
+    depends_on:
+      web:
+        condition: service_healthy   # the catalogue view is created by web's migrations
 
 volumes:
   diwa-pgdata:
