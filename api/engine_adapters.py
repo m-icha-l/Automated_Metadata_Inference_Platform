@@ -90,8 +90,11 @@ def engine_to_record(raw: dict) -> dict:
             key: (float(first[key]) if first.get(key) is not None else None)
             for key in ("min", "max", "mean", "nodata")
         }
-        if first.get("histogram"):  # for the QAQC screen's histogram / box plot
-            record["statistics"]["histogram"] = first["histogram"]
+        # For the QAQC screen's histogram / box plot. Skipped when there were no valid
+        # values (e.g. an all-nodata raster): an empty histogram would fail validation.
+        histogram = first.get("histogram") or {}
+        if histogram.get("counts"):
+            record["statistics"]["histogram"] = histogram
 
     return record
 

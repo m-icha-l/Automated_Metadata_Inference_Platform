@@ -128,6 +128,18 @@ class HistogramTests(ApiTestBase):
         stored = MetadataRecord.objects.get().content["statistics"]["histogram"]
         self.assertEqual(stored, self.HISTOGRAM)
 
+    def test_empty_histogram_from_engine_is_dropped(self):
+        """An all-nodata raster gives an empty histogram; the draft must stay submittable."""
+        from api.engine_adapters import engine_to_record
+        from api.serializers import MetadataContentSerializer
+        raw = {"band_statistics": {"status": "inferred", "value": [{
+            "band": 1, "min": None, "max": None, "mean": None, "nodata": -9999.0,
+            "histogram": {"bin_edges": [], "counts": []},
+        }]}}
+        record = engine_to_record(raw)
+        self.assertNotIn("histogram", record["statistics"])
+        self.assertTrue(MetadataContentSerializer(data=record).is_valid())
+
     def test_mismatched_histogram_is_rejected(self):
         bad = {"bin_edges": [0.0, 4.0], "counts": [5, 3, 1]}  # needs one more edge than counts
         response = self.client.post("/api/v1/validate/", {"record": self.record_with(bad)},
