@@ -2,6 +2,7 @@ asgiref==3.13.0
 attrs==26.1.0
 Django==6.1.2
 djangorestframework==3.18.3
+django-cors-headers==4.9.0
 drf-spectacular==0.30.0
 inflection==0.5.1
 jsonschema==4.26.0

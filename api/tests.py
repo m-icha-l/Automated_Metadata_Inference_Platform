@@ -258,3 +258,26 @@ class CatalogueTests(ApiTestBase):
         MetadataRecord.objects.update(status="PENDING_REVIEW")
         self.assertEqual(anonymous.get(f"/api/v1/records/{record_id}/xml/").status_code, 404)
 
+
+
+class CorsTests(TestCase):
+    """A browser UI on another address may call the API only from allowed origins."""
+
+    def preflight(self, origin):
+        # What a browser sends before a cross-origin POST with a JSON body.
+        return self.client.options(
+            "/api/v1/validate/",
+            HTTP_ORIGIN=origin,
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="content-type",
+        )
+
+    def test_dev_frontend_is_allowed(self):
+        response = self.preflight("http://localhost:5173")
+        self.assertEqual(response["Access-Control-Allow-Origin"], "http://localhost:5173")
+        self.assertEqual(response["Access-Control-Allow-Credentials"], "true")
+        self.assertIn("POST", response["Access-Control-Allow-Methods"])
+
+    def test_unknown_site_is_not_allowed(self):
+        response = self.preflight("https://evil.example.com")
+        self.assertNotIn("Access-Control-Allow-Origin", response)

@@ -32,6 +32,29 @@ DEBUG = True
 
 ALLOWED_HOSTS = []
 
+# CORS: which frontend addresses may call this API from a browser.
+# Set CORS_ALLOWED_ORIGINS in .env as a comma-separated list, e.g. the DIWA portal:
+#   CORS_ALLOWED_ORIGINS=https://fip-86-50-231-86.kaj.poutavm.fi
+# If it is not set, the usual local frontend dev servers are allowed
+# (React/Create React App 3000, Vite 5173, Vue CLI / others 8080).
+DEV_FRONTEND_ORIGINS = [
+    f"http://{host}:{port}"
+    for host in ("localhost", "127.0.0.1")
+    for port in (3000, 5173, 8080)
+]
+CORS_ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+] or DEV_FRONTEND_ORIGINS
+# Lets the browser send the login cookie with cross-origin requests (only to the
+# origins above). Needed if the UI uses session login; harmless with token login.
+CORS_ALLOW_CREDENTIALS = True
+# Session login sends a CSRF token on POST; Django must trust the same origins.
+CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
+# Lets the frontend read the file name of the XML download.
+CORS_EXPOSE_HEADERS = ["Content-Disposition"]
+
 
 # Application definition
 
@@ -45,10 +68,12 @@ INSTALLED_APPS = [
     'api',
     'rest_framework',
     'django.contrib.gis',
-    'drf_spectacular'
+    'drf_spectacular',
+    'corsheaders',
 ]
 
 MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',  # must come before CommonMiddleware
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
