@@ -6,10 +6,12 @@ try:
     from .vector_extraction import extract_vector_fields, is_vector_or_tabular
     from .pointcloud_extraction import extract_pointcloud_fields, is_pointcloud
     from .histogram import compute_histogram
+    from .raster_extraction import extract_raster_fields, is_raster
 except ImportError:
     from vector_extraction import extract_vector_fields, is_vector_or_tabular
     from pointcloud_extraction import extract_pointcloud_fields, is_pointcloud
     from histogram import compute_histogram
+    from raster_extraction import extract_raster_fields, is_raster
 
 gdal.UseExceptions()
 
@@ -27,12 +29,11 @@ def extract_metadata(file_path):
     elif is_vector_or_tabular(file_path):
         vector_fields = extract_vector_fields(file_path)
         band_statistics = vector_fields.get("band_statistics", [])
+    elif is_raster(file_path):
+        vector_fields = extract_raster_fields(file_path)
+        band_statistics = vector_fields.get("band_statistics", [])
     else:
-        dataset = gdal.Open(file_path)
-        if dataset is None:
-            raise RuntimeError(f"GDAL could not open raster dataset: {file_path}")
-        band_statistics = extract_band_statistics(dataset)
-        dataset = None
+        raise ValueError(f"Unsupported file format: {file_path}")
 
     extracted = {
         # Metadata
