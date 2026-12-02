@@ -4,10 +4,12 @@ import re
 import tempfile
 from pathlib import Path
 
-from drf_spectacular.utils import extend_schema
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, parsers, status
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -185,4 +187,19 @@ class RecordDetailView(generics.RetrieveAPIView):
     queryset = MetadataRecord.objects.filter(status="APPROVED")
     lookup_field = "id"
     lookup_url_kwarg = "record_id"
-    
+
+
+class RecordXmlView(APIView):
+    """GET /api/v1/records/<uuid>/xml/ : the record's ISO 19139 XML.
+
+    Public, like the catalogue (task 9) that links to it as each record's alternate
+    representation: only APPROVED (published) records are served."""
+    permission_classes = [AllowAny]
+
+    @extend_schema(responses={(200, "application/xml"): OpenApiResponse(
+        description="ISO 19139 XML document")})
+    def get(self, request, record_id):
+        record = get_object_or_404(MetadataRecord, id=record_id, status="APPROVED")
+        response = HttpResponse(record.xml_content, content_type="application/xml; charset=utf-8")
+        response["Content-Disposition"] = f'inline; filename="{record.id}.xml"'
+        return response
