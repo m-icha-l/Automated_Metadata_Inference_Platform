@@ -1,5 +1,5 @@
 """
-Value histograms for the QAQC screen (task 4), shared by the raster, vector and
+Value histograms for the QAQC screen, shared by the raster, vector and
 point cloud extractors so all file types return the same shape:
 
     {"bin_edges": [e0, e1, ..., e20], "counts": [c0, ..., c19]}
