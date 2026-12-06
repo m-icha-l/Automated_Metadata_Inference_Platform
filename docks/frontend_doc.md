@@ -1,4 +1,4 @@
-# DIWA Metadata Platform — Web UI
+# DIWA Metadata Platform - Web UI
 
 React + TypeScript + Vite interface for the DIWA Metadata Inference API (`Upload/Infer -> Metadata Form & Validation -> Visual QAQC -> Submit & Portal Handoff`).
 

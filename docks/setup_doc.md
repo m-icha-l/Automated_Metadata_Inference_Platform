@@ -21,7 +21,7 @@ For production outside Docker Compose development, also set `DJANGO_DEBUG=false`
 |---|---|---|---|---|
 | `db` | `diwa-db` | `postgis/postgis:16-3.4` | `5432` | PostgreSQL 16 + PostGIS spatial database (`diwa-pgdata` volume). Stores `MetadataRecord`, `RecordVersion`, `ProvenanceTag`, `QAQCConfirmation`, and the `catalogue_record` SQL view. |
 | `web` | `diwa-web` | Built from root `Dockerfile` (`python:3.12-slim` + GDAL/GEOS/PROJ) | `8000` | Django REST API, metadata inference engine (`api/metadata_engine/`), ISO 19139 XML generation and offline XSD validation. Runs `manage.py migrate` automatically on startup. |
-| `catalogue` | `diwa-catalogue` | `geopython/pygeoapi:0.23.5` | `5050` | Public OGC API – Records server reading `catalogue_record` via `catalogue/diwa_records.py`. Starts after `web` is healthy. |
+| `catalogue` | `diwa-catalogue` | `geopython/pygeoapi:0.23.5` | `5050` | Public OGC API - Records server reading `catalogue_record` via `catalogue/diwa_records.py`. Starts after `web` is healthy. |
 | `ui` | `diwa-ui` | `node:20-alpine` | `5173` | React + TypeScript + Vite dev server with hot reload (`./frontend` mounted, `diwa-ui-node-modules` volume). Starts after `web` is healthy. |
 | `ui-prod` | `diwa-ui-prod` | Built from `frontend/Dockerfile` (`node:20-alpine` → `nginx:alpine`) | `8080` | Optional static production UI bundle under Compose profile `prod`. Injects `VITE_API_BASE_URL` and `VITE_PORTAL_RETURN_URL` into `/config.js` at startup. |
 

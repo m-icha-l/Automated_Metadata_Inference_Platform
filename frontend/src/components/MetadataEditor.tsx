@@ -860,8 +860,8 @@ export function MetadataEditor({
         >
           <strong>
             {validation.is_valid
-              ? "Validation passed — all required fields and ISO 19139 schema checks succeeded."
-              : "Validation incomplete — resolve the issues below before proceeding to QAQC."}
+              ? "Validation passed: all required fields and ISO 19139 schema checks succeeded."
+              : "Validation incomplete: resolve the issues below before proceeding to QAQC."}
           </strong>
           {validation.gap_report.missing_fields.length > 0 && (
             <p style={{ margin: "6px 0 0" }}>
