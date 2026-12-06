@@ -20,7 +20,42 @@ export const ISO_TOPIC_CATEGORIES = [
   "utilitiesCommunication",
 ] as const;
 
+export const ISO_ROLE_CODES = [
+  "resourceProvider",
+  "custodian",
+  "owner",
+  "user",
+  "distributor",
+  "originator",
+  "pointOfContact",
+  "principalInvestigator",
+  "processor",
+  "publisher",
+  "author",
+] as const;
+
+export const ISO_DATA_TYPES = [
+  "vector",
+  "grid",
+  "textTable",
+  "tin",
+  "stereoModel",
+  "video",
+] as const;
+
+export const ISO_GEOMETRY_TYPES = [
+  "complex",
+  "composite",
+  "curve",
+  "point",
+  "solid",
+  "surface",
+] as const;
+
 export type TopicCategory = (typeof ISO_TOPIC_CATEGORIES)[number];
+export type RoleCode = (typeof ISO_ROLE_CODES)[number];
+export type DataType = (typeof ISO_DATA_TYPES)[number];
+export type GeometryType = (typeof ISO_GEOMETRY_TYPES)[number];
 export type ProvenanceSource = "inferred" | "user";
 
 export interface Keyword {
@@ -64,6 +99,20 @@ export interface MetadataContent {
   bounding_box_bbox?: [number, number, number, number] | null;
   temporal_extent?: TemporalExtent;
   statistics?: Statistics;
+  dataset_date?: string | null;
+  format?: string;
+  format_version?: string;
+  data_type?: DataType | "";
+  geometry_type?: GeometryType | "";
+  contact_name?: string;
+  contact_organization?: string;
+  contact_role?: RoleCode | "";
+  author_name?: string;
+  author_organization?: string;
+  author_email?: string;
+  author_role?: RoleCode | "";
+  rights?: string;
+  language?: string;
   distribution?: Distribution;
   provenance?: Record<string, ProvenanceSource>;
 }

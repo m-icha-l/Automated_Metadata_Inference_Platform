@@ -1,11 +1,17 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, validateMetadata } from "../api/client";
 import {
+  ISO_DATA_TYPES,
+  ISO_GEOMETRY_TYPES,
+  ISO_ROLE_CODES,
   ISO_TOPIC_CATEGORIES,
+  type DataType,
   type GapReport,
+  type GeometryType,
   type Keyword,
   type MetadataContent,
   type ProvenanceSource,
+  type RoleCode,
   type TopicCategory,
   type ValidateResponse,
 } from "../types/metadata";
@@ -205,6 +211,20 @@ export function MetadataEditor({
       crs: (record.crs || "").trim() || null,
       bounding_box_bbox: parsedBbox,
       temporal_extent: { start, end, timezone },
+      dataset_date: (record.dataset_date || "").trim() || null,
+      format: (record.format || "").trim(),
+      format_version: (record.format_version || "").trim(),
+      data_type: (record.data_type || "") as DataType | "",
+      geometry_type: (record.geometry_type || "") as GeometryType | "",
+      contact_name: (record.contact_name || "").trim(),
+      contact_organization: (record.contact_organization || "").trim(),
+      contact_role: (record.contact_role || "") as RoleCode | "",
+      author_name: (record.author_name || "").trim(),
+      author_organization: (record.author_organization || "").trim(),
+      author_email: (record.author_email || "").trim(),
+      author_role: (record.author_role || "") as RoleCode | "",
+      rights: (record.rights || "").trim(),
+      language: (record.language || "").trim(),
       provenance: { ...(record.provenance || {}) },
     };
 
@@ -397,6 +417,100 @@ export function MetadataEditor({
         </div>
 
         <div className="form-section">
+          <h3 className="section-title">Dataset Format &amp; Representation</h3>
+
+          <div className="grid-3">
+            <div className="field">
+              <label className="field-label" htmlFor="meta-format">
+                <span>Format</span>
+                <ProvenanceTag source={provenance.format} />
+              </label>
+              <input
+                id="meta-format"
+                className="input"
+                type="text"
+                placeholder="GTiff, LAS, GeoJSON"
+                value={record.format || ""}
+                onChange={(e) => updateField("format", e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="meta-format-version">
+                <span>Format Version</span>
+                <ProvenanceTag source={provenance.format_version} />
+              </label>
+              <input
+                id="meta-format-version"
+                className="input"
+                type="text"
+                placeholder="e.g. 1.2"
+                value={record.format_version || ""}
+                onChange={(e) => updateField("format_version", e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="meta-dataset-date">
+                <span>Dataset Date</span>
+                <ProvenanceTag source={provenance.dataset_date} />
+              </label>
+              <input
+                id="meta-dataset-date"
+                className="input"
+                type="date"
+                value={record.dataset_date || ""}
+                onChange={(e) => updateField("dataset_date", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid-2">
+            <div className="field">
+              <label className="field-label" htmlFor="meta-data-type">
+                <span>Spatial Data Type</span>
+                <ProvenanceTag source={provenance.data_type} />
+              </label>
+              <select
+                id="meta-data-type"
+                className="select"
+                value={record.data_type || ""}
+                onChange={(e) => updateField("data_type", e.target.value as DataType | "")}
+              >
+                <option value="">-- Optional --</option>
+                {ISO_DATA_TYPES.map((dt) => (
+                  <option key={dt} value={dt}>
+                    {dt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="meta-geometry-type">
+                <span>Geometry Type (vector)</span>
+                <ProvenanceTag source={provenance.geometry_type} />
+              </label>
+              <select
+                id="meta-geometry-type"
+                className="select"
+                value={record.geometry_type || ""}
+                onChange={(e) =>
+                  updateField("geometry_type", e.target.value as GeometryType | "")
+                }
+              >
+                <option value="">-- Optional --</option>
+                {ISO_GEOMETRY_TYPES.map((gt) => (
+                  <option key={gt} value={gt}>
+                    {gt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="form-section">
           <h3 className="section-title">Spatial Information</h3>
 
           <div className="field">
@@ -519,6 +633,162 @@ export function MetadataEditor({
               </datalist>
             </div>
           </div>
+        </div>
+
+        <div className="form-section">
+          <details>
+            <summary className="section-title" style={{ cursor: "pointer", marginBottom: 8 }}>
+              Optional Contacts, Attribution, License &amp; Language (defaults applied by server if blank)
+            </summary>
+
+            <div className="grid-3">
+              <div className="field">
+                <label className="field-label" htmlFor="meta-contact-name">
+                  <span>Contact Name</span>
+                  <ProvenanceTag source={provenance.contact_name} />
+                </label>
+                <input
+                  id="meta-contact-name"
+                  className="input"
+                  type="text"
+                  value={record.contact_name || ""}
+                  onChange={(e) => updateField("contact_name", e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="meta-contact-org">
+                  <span>Contact Organization</span>
+                  <ProvenanceTag source={provenance.contact_organization} />
+                </label>
+                <input
+                  id="meta-contact-org"
+                  className="input"
+                  type="text"
+                  value={record.contact_organization || ""}
+                  onChange={(e) => updateField("contact_organization", e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="meta-contact-role">
+                  <span>Contact Role</span>
+                  <ProvenanceTag source={provenance.contact_role} />
+                </label>
+                <select
+                  id="meta-contact-role"
+                  className="select"
+                  value={record.contact_role || ""}
+                  onChange={(e) => updateField("contact_role", e.target.value as RoleCode | "")}
+                >
+                  <option value="">-- Server default (pointOfContact) --</option>
+                  {ISO_ROLE_CODES.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div className="field">
+                <label className="field-label" htmlFor="meta-author-name">
+                  <span>Author Name</span>
+                  <ProvenanceTag source={provenance.author_name} />
+                </label>
+                <input
+                  id="meta-author-name"
+                  className="input"
+                  type="text"
+                  value={record.author_name || ""}
+                  onChange={(e) => updateField("author_name", e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="meta-author-org">
+                  <span>Author Organization</span>
+                  <ProvenanceTag source={provenance.author_organization} />
+                </label>
+                <input
+                  id="meta-author-org"
+                  className="input"
+                  type="text"
+                  value={record.author_organization || ""}
+                  onChange={(e) => updateField("author_organization", e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div className="field">
+                <label className="field-label" htmlFor="meta-author-email">
+                  <span>Author Email</span>
+                  <ProvenanceTag source={provenance.author_email} />
+                </label>
+                <input
+                  id="meta-author-email"
+                  className="input"
+                  type="email"
+                  value={record.author_email || ""}
+                  onChange={(e) => updateField("author_email", e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="meta-author-role">
+                  <span>Author Role</span>
+                  <ProvenanceTag source={provenance.author_role} />
+                </label>
+                <select
+                  id="meta-author-role"
+                  className="select"
+                  value={record.author_role || ""}
+                  onChange={(e) => updateField("author_role", e.target.value as RoleCode | "")}
+                >
+                  <option value="">-- Server default (author) --</option>
+                  {ISO_ROLE_CODES.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div className="field">
+                <label className="field-label" htmlFor="meta-rights">
+                  <span>Rights / License</span>
+                  <ProvenanceTag source={provenance.rights} />
+                </label>
+                <input
+                  id="meta-rights"
+                  className="input"
+                  type="text"
+                  placeholder="CC-BY 4.0"
+                  value={record.rights || ""}
+                  onChange={(e) => updateField("rights", e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="meta-language">
+                  <span>Metadata Language</span>
+                  <ProvenanceTag source={provenance.language} />
+                </label>
+                <input
+                  id="meta-language"
+                  className="input"
+                  type="text"
+                  placeholder="en"
+                  value={record.language || ""}
+                  onChange={(e) => updateField("language", e.target.value)}
+                />
+              </div>
+            </div>
+          </details>
         </div>
 
         {stats && (

@@ -206,6 +206,9 @@ export function QaqcReview({ record, disabled, onBackToEdit, onSubmitted }: Qaqc
   const stats = record.statistics;
   const temporal = record.temporal_extent;
   const crsInfo = summarizeCrs(record.crs);
+  const hasFormatInfo = Boolean(
+    record.format || record.format_version || record.data_type || record.geometry_type || record.dataset_date
+  );
 
   return (
     <section className="card">
@@ -253,6 +256,30 @@ export function QaqcReview({ record, disabled, onBackToEdit, onSubmitted }: Qaqc
                   </details>
                 )}
               </div>
+              {hasFormatInfo && (
+                <div className="crs-row">
+                  <span className="stat-label" style={{ marginRight: 8 }}>
+                    Dataset Details
+                  </span>
+                  <span>
+                    Format: <code>{record.format || "n/a"}</code>
+                    {record.format_version ? ` v${record.format_version}` : ""} | Data type:{" "}
+                    <code>{record.data_type || "n/a"}</code>
+                    {record.geometry_type ? (
+                      <>
+                        {" "}
+                        | Geometry: <code>{record.geometry_type}</code>
+                      </>
+                    ) : null}
+                    {record.dataset_date ? (
+                      <>
+                        {" "}
+                        | Date: <code>{record.dataset_date}</code>
+                      </>
+                    ) : null}
+                  </span>
+                </div>
+              )}
               {crossesAntimeridian && (
                 <div className="alert alert-warning">
                   Antimeridian-crossing box (west &gt; east); stored without a polygon footprint.
