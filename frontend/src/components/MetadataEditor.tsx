@@ -14,6 +14,7 @@ interface MetadataEditorProps {
   initialRecord: MetadataContent;
   initialGapReport: GapReport | null;
   disabled: boolean;
+  onBackToUpload?: () => void;
   onDraftEdited?: () => void;
   onProceedToQaqc: (validRecord: MetadataContent) => void;
 }
@@ -35,18 +36,23 @@ function bboxToStrings(bbox: MetadataContent["bounding_box_bbox"]): [string, str
 
 function ProvenanceTag({ source }: { source?: ProvenanceSource }) {
   if (!source) return null;
-  return <span> [{source}]</span>;
+  return (
+    <span className={`badge ${source === "inferred" ? "badge-inferred" : "badge-user"}`}>
+      {source}
+    </span>
+  );
 }
 
 function MissingTag({ path, missing }: { path: string; missing: string[] }) {
   if (!missing.includes(path)) return null;
-  return <strong> (missing)</strong>;
+  return <span className="badge badge-missing">missing</span>;
 }
 
 export function MetadataEditor({
   initialRecord,
   initialGapReport,
   disabled,
+  onBackToUpload,
   onDraftEdited,
   onProceedToQaqc,
 }: MetadataEditorProps) {
@@ -76,6 +82,10 @@ export function MetadataEditor({
 
   const missingFields = validation?.gap_report.missing_fields ?? gapReport?.missing_fields ?? [];
   const provenance = record.provenance || {};
+
+  function isMissing(path: string): boolean {
+    return missingFields.includes(path);
+  }
 
   function invalidateResult() {
     setValidation(null);
@@ -237,294 +247,368 @@ export function MetadataEditor({
   const stats = record.statistics;
 
   return (
-    <fieldset>
-      <legend>Step 2: Review Metadata &amp; Fill Gaps</legend>
+    <section className="card">
+      <div className="card-header">
+        <div>
+          <h2>Review &amp; Complete Metadata</h2>
+          <p className="card-subtitle">
+            Verify inferred fields, fill missing required values, and validate against ISO 19139 before QAQC.
+          </p>
+        </div>
+        {missingFields.length > 0 ? (
+          <span className="badge badge-missing">{missingFields.length} missing</span>
+        ) : (
+          validation?.is_valid && <span className="badge badge-success">Valid</span>
+        )}
+      </div>
+
       <form onSubmit={handleValidate}>
-        <p>
-          <label>
-            Title
-            <ProvenanceTag source={provenance.title} />
-            <MissingTag path="title" missing={missingFields} />
-            <br />
+        <div className="form-section">
+          <h3 className="section-title">General Information</h3>
+
+          <div className="field">
+            <label className="field-label" htmlFor="meta-title">
+              <span>Title</span>
+              <ProvenanceTag source={provenance.title} />
+              <MissingTag path="title" missing={missingFields} />
+            </label>
             <input
+              id="meta-title"
+              className={`input${isMissing("title") ? " input-missing" : ""}`}
               type="text"
-              size={60}
               value={record.title || ""}
               onChange={(e) => updateField("title", e.target.value)}
             />
-          </label>
-        </p>
+          </div>
 
-        <p>
-          <label>
-            Abstract
-            <ProvenanceTag source={provenance.abstract} />
-            <MissingTag path="abstract" missing={missingFields} />
-            <br />
+          <div className="grid-2">
+            <div className="field">
+              <label className="field-label" htmlFor="meta-topic">
+                <span>Topic Category</span>
+                <ProvenanceTag source={provenance.topic_category} />
+                <MissingTag path="topic_category" missing={missingFields} />
+              </label>
+              <select
+                id="meta-topic"
+                className={`select${isMissing("topic_category") ? " input-missing" : ""}`}
+                value={record.topic_category || ""}
+                onChange={(e) =>
+                  updateField("topic_category", e.target.value as TopicCategory | "")
+                }
+              >
+                <option value="">-- Select topic category --</option>
+                {ISO_TOPIC_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="meta-email">
+                <span>Contact Email</span>
+                <ProvenanceTag source={provenance.contact_email} />
+                <MissingTag path="contact_email" missing={missingFields} />
+              </label>
+              <input
+                id="meta-email"
+                className={`input${isMissing("contact_email") ? " input-missing" : ""}`}
+                type="email"
+                placeholder="researcher@example.fi"
+                value={record.contact_email || ""}
+                onChange={(e) => updateField("contact_email", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="meta-abstract">
+              <span>Abstract</span>
+              <ProvenanceTag source={provenance.abstract} />
+              <MissingTag path="abstract" missing={missingFields} />
+            </label>
             <textarea
+              id="meta-abstract"
+              className={`textarea${isMissing("abstract") ? " input-missing" : ""}`}
               rows={3}
-              cols={60}
               value={record.abstract || ""}
               onChange={(e) => updateField("abstract", e.target.value)}
             />
-          </label>
-        </p>
+          </div>
 
-        <p>
-          <label>
-            Contact Email
-            <ProvenanceTag source={provenance.contact_email} />
-            <MissingTag path="contact_email" missing={missingFields} />
-            <br />
-            <input
-              type="email"
-              size={40}
-              value={record.contact_email || ""}
-              onChange={(e) => updateField("contact_email", e.target.value)}
-            />
-          </label>
-        </p>
-
-        <p>
-          <label>
-            Topic Category
-            <ProvenanceTag source={provenance.topic_category} />
-            <MissingTag path="topic_category" missing={missingFields} />
-            <br />
-            <select
-              value={record.topic_category || ""}
-              onChange={(e) => updateField("topic_category", e.target.value as TopicCategory | "")}
-            >
-              <option value="">-- select topic category --</option>
-              {ISO_TOPIC_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-          </label>
-        </p>
-
-        <p>
-          <label>
-            Lineage
-            <ProvenanceTag source={provenance.lineage} />
-            <MissingTag path="lineage" missing={missingFields} />
-            <br />
+          <div className="field">
+            <label className="field-label" htmlFor="meta-lineage">
+              <span>Lineage</span>
+              <ProvenanceTag source={provenance.lineage} />
+              <MissingTag path="lineage" missing={missingFields} />
+            </label>
             <textarea
+              id="meta-lineage"
+              className={`textarea${isMissing("lineage") ? " input-missing" : ""}`}
               rows={2}
-              cols={60}
               value={record.lineage || ""}
               onChange={(e) => updateField("lineage", e.target.value)}
             />
-          </label>
-        </p>
+          </div>
 
-        <fieldset>
-          <legend>
-            Keywords
-            <ProvenanceTag source={provenance.keywords} />
-            <MissingTag path="keywords" missing={missingFields} />
-          </legend>
-          {(record.keywords || []).map((kw, idx) => (
-            <p key={idx}>
-              <input
-                type="text"
-                placeholder="keyword"
-                value={kw.keyword}
-                onChange={(e) => updateKeyword(idx, { keyword: e.target.value })}
-              />{" "}
-              <input
-                type="text"
-                placeholder="thesaurus (e.g. GEMET)"
-                value={kw.thesaurus ?? "GEMET"}
-                onChange={(e) => updateKeyword(idx, { thesaurus: e.target.value })}
-              />{" "}
-              <input
-                type="url"
-                placeholder="uri (optional)"
-                value={kw.uri || ""}
-                onChange={(e) => updateKeyword(idx, { uri: e.target.value })}
-              />{" "}
-              <button type="button" onClick={() => removeKeyword(idx)}>
-                Remove
-              </button>
-            </p>
-          ))}
-          <button type="button" onClick={addKeyword}>
-            + Add keyword
-          </button>
-        </fieldset>
+          <div className="field">
+            <div className="field-label">
+              <span>Keywords</span>
+              <ProvenanceTag source={provenance.keywords} />
+              <MissingTag path="keywords" missing={missingFields} />
+            </div>
+            {(record.keywords || []).map((kw, idx) => (
+              <div className="keyword-row" key={idx}>
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="Keyword"
+                  value={kw.keyword}
+                  onChange={(e) => updateKeyword(idx, { keyword: e.target.value })}
+                />
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="Thesaurus (GEMET)"
+                  value={kw.thesaurus ?? "GEMET"}
+                  onChange={(e) => updateKeyword(idx, { thesaurus: e.target.value })}
+                />
+                <input
+                  className="input"
+                  type="url"
+                  placeholder="URI (optional)"
+                  value={kw.uri || ""}
+                  onChange={(e) => updateKeyword(idx, { uri: e.target.value })}
+                />
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost btn-sm"
+                  onClick={() => removeKeyword(idx)}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={addKeyword}>
+              + Add keyword
+            </button>
+          </div>
+        </div>
 
-        <p>
-          <label>
-            CRS (native)
-            <ProvenanceTag source={provenance.crs} />
-            <MissingTag path="crs" missing={missingFields} />
-            <br />
+        <div className="form-section">
+          <h3 className="section-title">Spatial Information</h3>
+
+          <div className="field">
+            <label className="field-label" htmlFor="meta-crs">
+              <span>CRS (native)</span>
+              <ProvenanceTag source={provenance.crs} />
+              <MissingTag path="crs" missing={missingFields} />
+            </label>
             <input
+              id="meta-crs"
+              className={`input${isMissing("crs") ? " input-missing" : ""}`}
               type="text"
               placeholder="EPSG:3067"
               value={record.crs || ""}
               onChange={(e) => updateField("crs", e.target.value)}
             />
-          </label>
-        </p>
+          </div>
 
-        <fieldset>
-          <legend>
-            Bounding Box (WGS84 lon/lat)
-            <ProvenanceTag source={provenance.bounding_box_bbox} />
-            <MissingTag path="bounding_box_bbox" missing={missingFields} />
-          </legend>
-          <label>
-            West:{" "}
-            <input
-              type="text"
-              size={14}
-              value={bboxInputs[0]}
-              onChange={(e) => handleBboxChange(0, e.target.value)}
-            />
-          </label>{" "}
-          <label>
-            South:{" "}
-            <input
-              type="text"
-              size={14}
-              value={bboxInputs[1]}
-              onChange={(e) => handleBboxChange(1, e.target.value)}
-            />
-          </label>{" "}
-          <label>
-            East:{" "}
-            <input
-              type="text"
-              size={14}
-              value={bboxInputs[2]}
-              onChange={(e) => handleBboxChange(2, e.target.value)}
-            />
-          </label>{" "}
-          <label>
-            North:{" "}
-            <input
-              type="text"
-              size={14}
-              value={bboxInputs[3]}
-              onChange={(e) => handleBboxChange(3, e.target.value)}
-            />
-          </label>
-        </fieldset>
+          <div className="field">
+            <div className="field-label">
+              <span>Bounding Box (WGS84 lon/lat)</span>
+              <ProvenanceTag source={provenance.bounding_box_bbox} />
+              <MissingTag path="bounding_box_bbox" missing={missingFields} />
+            </div>
+            <div className="grid-4">
+              <label>
+                <span className="card-subtitle">West</span>
+                <input
+                  className={`input${isMissing("bounding_box_bbox") ? " input-missing" : ""}`}
+                  type="text"
+                  value={bboxInputs[0]}
+                  onChange={(e) => handleBboxChange(0, e.target.value)}
+                />
+              </label>
+              <label>
+                <span className="card-subtitle">South</span>
+                <input
+                  className={`input${isMissing("bounding_box_bbox") ? " input-missing" : ""}`}
+                  type="text"
+                  value={bboxInputs[1]}
+                  onChange={(e) => handleBboxChange(1, e.target.value)}
+                />
+              </label>
+              <label>
+                <span className="card-subtitle">East</span>
+                <input
+                  className={`input${isMissing("bounding_box_bbox") ? " input-missing" : ""}`}
+                  type="text"
+                  value={bboxInputs[2]}
+                  onChange={(e) => handleBboxChange(2, e.target.value)}
+                />
+              </label>
+              <label>
+                <span className="card-subtitle">North</span>
+                <input
+                  className={`input${isMissing("bounding_box_bbox") ? " input-missing" : ""}`}
+                  type="text"
+                  value={bboxInputs[3]}
+                  onChange={(e) => handleBboxChange(3, e.target.value)}
+                />
+              </label>
+            </div>
+          </div>
+        </div>
 
-        <fieldset>
-          <legend>
-            Temporal Extent
+        <div className="form-section">
+          <h3 className="section-title">
+            <span>Temporal Coverage</span>
             <ProvenanceTag source={provenance.temporal_extent} />
-          </legend>
-          <p>
-            <label>
-              Start (ISO 8601)
-              <MissingTag path="temporal_extent.start" missing={missingFields} />
-              <br />
+          </h3>
+          <div className="grid-3">
+            <div className="field">
+              <label className="field-label" htmlFor="meta-start">
+                <span>Start (ISO 8601)</span>
+                <MissingTag path="temporal_extent.start" missing={missingFields} />
+              </label>
               <input
+                id="meta-start"
+                className={`input${isMissing("temporal_extent.start") ? " input-missing" : ""}`}
                 type="text"
-                size={30}
                 placeholder="2026-01-01T00:00:00Z"
                 value={record.temporal_extent?.start || ""}
                 onChange={(e) => updateTemporal("start", e.target.value)}
               />
-            </label>
-          </p>
-          <p>
-            <label>
-              End (ISO 8601)
-              <MissingTag path="temporal_extent.end" missing={missingFields} />
-              <br />
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="meta-end">
+                <span>End (ISO 8601)</span>
+                <MissingTag path="temporal_extent.end" missing={missingFields} />
+              </label>
               <input
+                id="meta-end"
+                className={`input${isMissing("temporal_extent.end") ? " input-missing" : ""}`}
                 type="text"
-                size={30}
                 placeholder="2026-12-31T23:59:59Z"
                 value={record.temporal_extent?.end || ""}
                 onChange={(e) => updateTemporal("end", e.target.value)}
               />
-            </label>
-          </p>
-          <p>
-            <label>
-              Timezone (IANA)
-              <MissingTag path="temporal_extent.timezone" missing={missingFields} />
-              <br />
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor="meta-timezone">
+                <span>Timezone (IANA)</span>
+                <MissingTag path="temporal_extent.timezone" missing={missingFields} />
+              </label>
               <input
+                id="meta-timezone"
+                className={`input${isMissing("temporal_extent.timezone") ? " input-missing" : ""}`}
                 type="text"
-                size={25}
                 list="iana-timezones"
                 placeholder="Europe/Helsinki"
                 value={record.temporal_extent?.timezone || ""}
                 onChange={(e) => updateTemporal("timezone", e.target.value)}
               />
-            </label>
-            <datalist id="iana-timezones">
-              {COMMON_TIMEZONES.map((tz) => (
-                <option key={tz} value={tz} />
-              ))}
-            </datalist>
-          </p>
-        </fieldset>
+              <datalist id="iana-timezones">
+                {COMMON_TIMEZONES.map((tz) => (
+                  <option key={tz} value={tz} />
+                ))}
+              </datalist>
+            </div>
+          </div>
+        </div>
 
         {stats && (
-          <fieldset>
-            <legend>
-              Inferred Statistics (read-only)
+          <div className="form-section">
+            <h3 className="section-title">
+              <span>Inferred Value Statistics (read-only)</span>
               <ProvenanceTag source={provenance.statistics} />
-            </legend>
-            <p>
-              Min: {stats.min ?? "n/a"} | Max: {stats.max ?? "n/a"} | Mean: {stats.mean ?? "n/a"} |
-              NoData: {stats.nodata ?? "n/a"}
-              {stats.histogram ? ` | Histogram bins: ${stats.histogram.counts.length}` : ""}
-            </p>
-          </fieldset>
+            </h3>
+            <div className="stat-grid">
+              <div className="stat-box">
+                <div className="stat-label">Min</div>
+                <div className="stat-value">{stats.min ?? "n/a"}</div>
+              </div>
+              <div className="stat-box">
+                <div className="stat-label">Max</div>
+                <div className="stat-value">{stats.max ?? "n/a"}</div>
+              </div>
+              <div className="stat-box">
+                <div className="stat-label">Mean</div>
+                <div className="stat-value">
+                  {typeof stats.mean === "number" ? Number(stats.mean.toFixed(4)) : "n/a"}
+                </div>
+              </div>
+              <div className="stat-box">
+                <div className="stat-label">NoData / Bins</div>
+                <div className="stat-value">
+                  {stats.nodata ?? "n/a"}
+                  {stats.histogram ? ` / ${stats.histogram.counts.length}` : ""}
+                </div>
+              </div>
+            </div>
+          </div>
         )}
 
-        <p>
-          <button type="submit" disabled={disabled || validating}>
-            {validating ? "Validating..." : "Validate"}
-          </button>{" "}
-          <button
-            type="button"
-            disabled={!validation?.is_valid || !validatedRecord}
-            onClick={() => validatedRecord && onProceedToQaqc(validatedRecord)}
-          >
-            Proceed to QAQC
-          </button>
-        </p>
+        <div className="actions-row">
+          <div>
+            {onBackToUpload && (
+              <button type="button" className="btn btn-secondary" onClick={onBackToUpload}>
+                Upload different file
+              </button>
+            )}
+          </div>
+          <div className="actions-group">
+            <button type="submit" className="btn btn-secondary" disabled={disabled || validating}>
+              {validating ? "Validating..." : "Validate"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!validation?.is_valid || !validatedRecord}
+              onClick={() => validatedRecord && onProceedToQaqc(validatedRecord)}
+            >
+              Proceed to QAQC
+            </button>
+          </div>
+        </div>
       </form>
 
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
 
       {validation && (
-        <section>
-          <h3>Validation Result</h3>
-          <p>
-            Status: <strong>{validation.is_valid ? "Valid — ready for QAQC" : "Incomplete / Invalid"}</strong>
-          </p>
+        <div
+          className={`alert ${validation.is_valid ? "alert-success" : "alert-danger"}`}
+          role="status"
+        >
+          <strong>
+            {validation.is_valid
+              ? "Validation passed — all required fields and ISO 19139 schema checks succeeded."
+              : "Validation incomplete — resolve the issues below before proceeding to QAQC."}
+          </strong>
           {validation.gap_report.missing_fields.length > 0 && (
-            <p>
+            <p style={{ margin: "6px 0 0" }}>
               Missing fields: <code>{validation.gap_report.missing_fields.join(", ")}</code>
             </p>
           )}
           {validation.schema_errors.length > 0 && (
-            <div>
-              <p>ISO 19139 schema errors:</p>
-              <ul>
-                {validation.schema_errors.map((msg, i) => (
-                  <li key={i}>
-                    <code>{msg}</code>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              {validation.schema_errors.map((msg, i) => (
+                <li key={i}>
+                  <code>{msg}</code>
+                </li>
+              ))}
+            </ul>
           )}
-        </section>
+        </div>
       )}
-    </fieldset>
+    </section>
   );
 }

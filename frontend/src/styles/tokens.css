@@ -1,0 +1,48 @@
+/* Design tokens aligned with the DIWA DataLake Upload Portal. */
+:root {
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-primary: #1770b8;
+  --color-primary-50: #eef6ff;
+  --color-primary-100: #d6eaff;
+  --color-primary-200: #add5ff;
+  --color-primary-300: #85bfff;
+  --color-primary-400: #4ca9ff;
+  --color-primary-600: #1461a0;
+  --color-primary-700: #104f84;
+  --color-primary-800: #0c3d67;
+  --color-primary-900: #082c4a;
+
+  --color-success: #28a745;
+  --color-success-bg: #eef9f0;
+  --color-success-border: #b7e4c0;
+
+  --color-danger: #dc3545;
+  --color-danger-bg: #fdf2f3;
+  --color-danger-border: #f5c2c7;
+
+  --color-warning: #b45309;
+  --color-warning-bg: #fffbeb;
+  --color-warning-border: #fde68a;
+
+  --color-info: #17a2b8;
+  --color-info-bg: #eef9fb;
+  --color-info-border: #bee5eb;
+
+  --color-bg: #f5f7fa;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8fafc;
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+
+  --color-text: #1e293b;
+  --color-text-muted: #64748b;
+  --color-heading: #0f172a;
+
+  --radius-card: 0.75rem;
+  --radius-btn: 0.5rem;
+  --radius-badge: 20px;
+
+  --shadow-soft: 0 2px 10px rgba(0, 0, 0, 0.05);
+}

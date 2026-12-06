@@ -32,10 +32,22 @@ export function SubmitResult({ result, portalReturnUrl, onReset }: SubmitResultP
   }
 
   return (
-    <fieldset>
-      <legend>Step 4: Submission Complete</legend>
-      <p>{result.message}</p>
-      <dl>
+    <section className="card">
+      <div className="card-header">
+        <div>
+          <h2>Submission Complete</h2>
+          <p className="card-subtitle">
+            Metadata record has been validated, assigned an identifier, and saved.
+          </p>
+        </div>
+        <span className="badge badge-success">Approved</span>
+      </div>
+
+      <div className="alert alert-success" style={{ marginTop: 0 }}>
+        {result.message}
+      </div>
+
+      <dl className="kv-list">
         <dt>Record ID</dt>
         <dd>
           <code>{result.record_id}</code> (version {result.version})
@@ -44,10 +56,15 @@ export function SubmitResult({ result, portalReturnUrl, onReset }: SubmitResultP
         <dd>
           <code>{result.identifier}</code>
         </dd>
-        <dt>Access URL (upload target)</dt>
+        <dt>Access URL</dt>
         <dd>
           <code>{result.access_url}</code>{" "}
-          <button type="button" onClick={() => void handleCopyAccessUrl()}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ marginLeft: 8 }}
+            onClick={() => void handleCopyAccessUrl()}
+          >
             {copied ? "Copied" : "Copy"}
           </button>
         </dd>
@@ -59,16 +76,16 @@ export function SubmitResult({ result, portalReturnUrl, onReset }: SubmitResultP
         </dd>
       </dl>
 
-      <p>
-        {handoffUrl && (
-          <>
-            <a href={handoffUrl}>Return to Portal</a>{" "}
-          </>
-        )}
-        <button type="button" onClick={onReset}>
+      <div className="actions-row">
+        <button type="button" className="btn btn-secondary" onClick={onReset}>
           Submit another dataset
         </button>
-      </p>
-    </fieldset>
+        {handoffUrl && (
+          <a className="btn btn-primary" href={handoffUrl}>
+            Return to Portal
+          </a>
+        )}
+      </div>
+    </section>
   );
 }

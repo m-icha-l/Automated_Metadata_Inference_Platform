@@ -11,33 +11,71 @@ interface QaqcReviewProps {
   onSubmitted: (result: SubmitResponse) => void;
 }
 
+function formatEdge(val: number): string {
+  return Number.isInteger(val) ? String(val) : Number(val.toFixed(3)).toString();
+}
+
+function summarizeCrs(crs: string | null | undefined): { short: string; full: string | null } {
+  const value = (crs || "").trim();
+  if (!value) return { short: "n/a", full: null };
+  if (value.length <= 60) return { short: value, full: null };
+  const match = value.match(/^(PROJCS|GEOGCS|PROJCRS|GEOGCRS|COMPOUNDCRS)\["([^"]+)"/);
+  const short = match ? `${match[1]}: ${match[2]} (WKT)` : `${value.slice(0, 48)}...`;
+  return { short, full: value };
+}
+
 function HistogramChart({ histogram }: { histogram: Histogram }) {
   const { bin_edges: edges, counts } = histogram;
-  const width = 480;
-  const height = 160;
-  const padLeft = 10;
-  const padRight = 10;
-  const padTop = 10;
-  const padBottom = 24;
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const width = 460;
+  const height = 180;
+  const padLeft = 36;
+  const padRight = 12;
+  const padTop = 12;
+  const padBottom = 28;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
   const maxCount = Math.max(...counts, 1);
   const barW = plotW / counts.length;
 
   return (
-    <div>
-      <svg width={width} height={height} role="img" aria-label="Value distribution histogram">
+    <div className="histogram-box">
+      <svg
+        className="histogram-svg"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Value distribution histogram"
+      >
+        {[0.25, 0.5, 0.75, 1].map((frac) => {
+          const y = padTop + plotH * (1 - frac);
+          return (
+            <line
+              key={frac}
+              x1={padLeft}
+              y1={y}
+              x2={padLeft + plotW}
+              y2={y}
+              stroke="#e2e8f0"
+              strokeWidth="1"
+            />
+          );
+        })}
+
         <line
           x1={padLeft}
           y1={padTop + plotH}
           x2={padLeft + plotW}
           y2={padTop + plotH}
-          stroke="currentColor"
+          stroke="#94a3b8"
+          strokeWidth="1"
         />
+
         {counts.map((count, i) => {
           const barH = (count / maxCount) * plotH;
           const x = padLeft + i * barW;
           const y = padTop + plotH - barH;
+          const active = hoveredIdx === i;
           return (
             <rect
               key={i}
@@ -45,22 +83,38 @@ function HistogramChart({ histogram }: { histogram: Histogram }) {
               y={y}
               width={Math.max(barW - 2, 1)}
               height={barH}
-              fill="currentColor"
+              rx="1.5"
+              fill={active ? "#4ca9ff" : "#1770b8"}
+              onMouseEnter={() => setHoveredIdx(i)}
+              onMouseLeave={() => setHoveredIdx(null)}
             >
-              <title>{`${edges[i]} to ${edges[i + 1]}: ${count}`}</title>
+              <title>{`${formatEdge(edges[i])} to ${formatEdge(edges[i + 1])}: ${count}`}</title>
             </rect>
           );
         })}
-        <text x={padLeft} y={height - 6} fontSize="11">
-          {edges[0]}
+
+        <text x={padLeft - 4} y={padTop + 9} fontSize="10" fill="#64748b" textAnchor="end">
+          {maxCount}
         </text>
-        <text x={padLeft + plotW} y={height - 6} fontSize="11" textAnchor="end">
-          {edges[edges.length - 1]}
+        <text x={padLeft - 4} y={padTop + plotH} fontSize="10" fill="#64748b" textAnchor="end">
+          0
+        </text>
+        <text x={padLeft} y={height - 8} fontSize="10" fill="#64748b">
+          {formatEdge(edges[0])}
+        </text>
+        <text x={padLeft + plotW} y={height - 8} fontSize="10" fill="#64748b" textAnchor="end">
+          {formatEdge(edges[edges.length - 1])}
         </text>
       </svg>
-      <p>
-        Bins: {counts.length} | Peak bin count: {maxCount}
-      </p>
+
+      <div className="histogram-meta">
+        <span>Bins: {counts.length}</span>
+        <span>
+          {hoveredIdx !== null
+            ? `Range ${formatEdge(edges[hoveredIdx])} .. ${formatEdge(edges[hoveredIdx + 1])}: ${counts[hoveredIdx]}`
+            : `Peak bin count: ${maxCount}`}
+        </span>
+      </div>
     </div>
   );
 }
@@ -88,25 +142,36 @@ export function QaqcReview({ record, disabled, onBackToEdit, onSubmitted }: Qaqc
     }).addTo(map);
 
     if (west > east) {
-      L.rectangle([
-        [south, west],
-        [north, 180],
-      ]).addTo(map);
-      L.rectangle([
-        [south, -180],
-        [north, east],
-      ]).addTo(map);
+      L.rectangle(
+        [
+          [south, west],
+          [north, 180],
+        ],
+        { color: "#1770b8", weight: 2 }
+      ).addTo(map);
+      L.rectangle(
+        [
+          [south, -180],
+          [north, east],
+        ],
+        { color: "#1770b8", weight: 2 }
+      ).addTo(map);
       map.setView([(south + north) / 2, west], 2);
     } else if (west === east && south === north) {
-      L.circleMarker([south, west], { radius: 8 }).addTo(map);
+      L.circleMarker([south, west], {
+        radius: 8,
+        color: "#1770b8",
+        fillColor: "#4ca9ff",
+        fillOpacity: 0.7,
+      }).addTo(map);
       map.setView([south, west], 12);
     } else {
       const bounds: L.LatLngBoundsExpression = [
         [south, west],
         [north, east],
       ];
-      L.rectangle(bounds).addTo(map);
-      map.fitBounds(bounds, { padding: [20, 20], maxZoom: 14 });
+      L.rectangle(bounds, { color: "#1770b8", weight: 2 }).addTo(map);
+      map.fitBounds(bounds, { padding: [24, 24], maxZoom: 14 });
     }
 
     return () => {
@@ -140,117 +205,184 @@ export function QaqcReview({ record, disabled, onBackToEdit, onSubmitted }: Qaqc
 
   const stats = record.statistics;
   const temporal = record.temporal_extent;
+  const crsInfo = summarizeCrs(record.crs);
 
   return (
-    <fieldset>
-      <legend>Step 3: Visual QAQC Confirmation</legend>
+    <section className="card">
+      <div className="card-header">
+        <div>
+          <h2>Visual QAQC Confirmation</h2>
+          <p className="card-subtitle">
+            Verify spatial extent, temporal coverage, and data value distribution before submitting.
+          </p>
+        </div>
+      </div>
 
-      <section>
-        <h3>1. Location (WGS84 Bounding Box)</h3>
-        {bbox ? (
-          <>
-            <p>
-              West: <code>{bbox[0]}</code> | South: <code>{bbox[1]}</code> | East:{" "}
-              <code>{bbox[2]}</code> | North: <code>{bbox[3]}</code> | Native CRS:{" "}
-              <code>{record.crs || "n/a"}</code>
-            </p>
-            {crossesAntimeridian && (
-              <p>
-                Note: Antimeridian-crossing box (west &gt; east); stored without a polygon footprint.
-              </p>
-            )}
-            <div ref={mapContainerRef} style={{ height: "300px", width: "100%" }} />
-          </>
-        ) : (
-          <p>No bounding box available.</p>
-        )}
-        <p>
-          <label>
+      <div className="qaqc-grid">
+        <div className="qaqc-panel qaqc-panel-full">
+          <h3>1. Spatial Extent &amp; Location</h3>
+          {bbox ? (
+            <>
+              <div className="stat-grid">
+                <div className="stat-box">
+                  <div className="stat-label">West</div>
+                  <div className="stat-value">{formatEdge(bbox[0])}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">South</div>
+                  <div className="stat-value">{formatEdge(bbox[1])}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">East</div>
+                  <div className="stat-value">{formatEdge(bbox[2])}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">North</div>
+                  <div className="stat-value">{formatEdge(bbox[3])}</div>
+                </div>
+              </div>
+              <div className="crs-row">
+                <span className="stat-label" style={{ marginRight: 8 }}>
+                  Native CRS
+                </span>
+                <code>{crsInfo.short}</code>
+                {crsInfo.full && (
+                  <details>
+                    <summary>View full WKT definition</summary>
+                    <code style={{ display: "block", marginTop: 6 }}>{crsInfo.full}</code>
+                  </details>
+                )}
+              </div>
+              {crossesAntimeridian && (
+                <div className="alert alert-warning">
+                  Antimeridian-crossing box (west &gt; east); stored without a polygon footprint.
+                </div>
+              )}
+              <div ref={mapContainerRef} className="qaqc-map" />
+            </>
+          ) : (
+            <p className="card-subtitle">No bounding box available.</p>
+          )}
+          <label className="check-label">
             <input
               type="checkbox"
               checked={locationChecked}
               onChange={(e) => setLocationChecked(e.target.checked)}
-            />{" "}
-            I confirm the spatial extent / location is correct.
+            />
+            <span>I confirm the spatial extent / location is correct.</span>
           </label>
-        </p>
-      </section>
+        </div>
 
-      <section>
-        <h3>2. Temporal Extent &amp; Timezone</h3>
-        <p>
-          Start: <code>{temporal?.start || "n/a"}</code> | End:{" "}
-          <code>{temporal?.end || "n/a"}</code> | Timezone:{" "}
-          <code>{temporal?.timezone || "n/a"}</code>
-        </p>
-        <p>
-          <label>
+        <div className="qaqc-panel">
+          <h3>2. Temporal Extent &amp; Timezone</h3>
+          <dl className="kv-list">
+            <dt>Start</dt>
+            <dd>
+              <code>{temporal?.start || "n/a"}</code>
+            </dd>
+            <dt>End</dt>
+            <dd>
+              <code>{temporal?.end || "n/a"}</code>
+            </dd>
+            <dt>Timezone</dt>
+            <dd>
+              <code>{temporal?.timezone || "n/a"}</code>
+            </dd>
+          </dl>
+          <label className="check-label">
             <input
               type="checkbox"
               checked={temporalChecked}
               onChange={(e) => setTemporalChecked(e.target.checked)}
-            />{" "}
-            I confirm the temporal extent and timezone are correct.
+            />
+            <span>I confirm the temporal extent and timezone are correct.</span>
           </label>
-        </p>
-      </section>
+        </div>
 
-      <section>
-        <h3>3. Value Statistics &amp; Distribution</h3>
-        {stats ? (
-          <>
-            <p>
-              Min: <code>{stats.min ?? "n/a"}</code> | Max: <code>{stats.max ?? "n/a"}</code> |
-              Mean: <code>{stats.mean ?? "n/a"}</code> | NoData:{" "}
-              <code>{stats.nodata ?? "n/a"}</code>
+        <div className="qaqc-panel">
+          <h3>3. Value Statistics &amp; Distribution</h3>
+          {stats ? (
+            <>
+              <div className="stat-grid">
+                <div className="stat-box">
+                  <div className="stat-label">Min</div>
+                  <div className="stat-value">{stats.min ?? "n/a"}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">Max</div>
+                  <div className="stat-value">{stats.max ?? "n/a"}</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">Mean</div>
+                  <div className="stat-value">
+                    {typeof stats.mean === "number" ? Number(stats.mean.toFixed(4)) : "n/a"}
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">NoData</div>
+                  <div className="stat-value">{stats.nodata ?? "n/a"}</div>
+                </div>
+              </div>
+              {stats.histogram &&
+              stats.histogram.counts.length > 0 &&
+              stats.histogram.bin_edges.length === stats.histogram.counts.length + 1 ? (
+                <HistogramChart histogram={stats.histogram} />
+              ) : (
+                <p className="card-subtitle">
+                  No value distribution histogram available for this dataset.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="card-subtitle">
+              No numeric value statistics available for this dataset.
             </p>
-            {stats.histogram &&
-            stats.histogram.counts.length > 0 &&
-            stats.histogram.bin_edges.length === stats.histogram.counts.length + 1 ? (
-              <HistogramChart histogram={stats.histogram} />
-            ) : (
-              <p>No value distribution histogram available for this dataset.</p>
-            )}
-          </>
-        ) : (
-          <p>No numeric value statistics available for this dataset.</p>
-        )}
-        <p>
-          <label>
+          )}
+          <label className="check-label">
             <input
               type="checkbox"
               checked={distributionChecked}
               onChange={(e) => setDistributionChecked(e.target.checked)}
-            />{" "}
-            I confirm the value statistics / distribution look reasonable.
+            />
+            <span>I confirm the value statistics / distribution look reasonable.</span>
           </label>
-        </p>
-      </section>
+        </div>
+      </div>
 
-      <p>
-        <button type="button" onClick={onBackToEdit} disabled={submitting}>
-          Back to edit
-        </button>{" "}
+      <div className="actions-row">
         <button
           type="button"
+          className="btn btn-secondary"
+          onClick={onBackToEdit}
+          disabled={submitting}
+        >
+          Back to metadata form
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
           disabled={disabled || submitting || !allConfirmed}
           onClick={() => void handleSubmit()}
         >
           {submitting ? "Submitting..." : "Submit Metadata"}
         </button>
-      </p>
+      </div>
 
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          {error}
+        </div>
+      )}
 
       {rejectedValidation && (
-        <div>
+        <div className="alert alert-danger">
           {rejectedValidation.gap_report.missing_fields.length > 0 && (
-            <p>
+            <p style={{ margin: 0 }}>
               Missing fields: <code>{rejectedValidation.gap_report.missing_fields.join(", ")}</code>
             </p>
           )}
           {rejectedValidation.schema_errors.length > 0 && (
-            <ul>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
               {rejectedValidation.schema_errors.map((msg, i) => (
                 <li key={i}>
                   <code>{msg}</code>
@@ -260,6 +392,6 @@ export function QaqcReview({ record, disabled, onBackToEdit, onSubmitted }: Qaqc
           )}
         </div>
       )}
-    </fieldset>
+    </section>
   );
 }
