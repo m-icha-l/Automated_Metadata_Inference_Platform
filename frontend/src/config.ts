@@ -1,6 +1,7 @@
 interface DiwaRuntimeConfig {
   apiBaseUrl?: string;
   portalReturnUrl?: string;
+  portalAllowedOrigins?: string;
 }
 
 declare global {
@@ -31,18 +32,45 @@ function safeHttpUrl(candidate: string | null | undefined): string {
   return "";
 }
 
-export function getPortalReturnUrl(): string {
-  const param = new URLSearchParams(window.location.search).get("return_url");
-  return (
-    safeHttpUrl(param) ||
-    safeHttpUrl(runtimeConfig?.portalReturnUrl) ||
-    safeHttpUrl(import.meta.env.VITE_PORTAL_RETURN_URL)
-  );
+function parseAllowedOrigins(raw: string | undefined, fallbackUrl: string): Set<string> {
+  const origins = new Set<string>();
+  if (fallbackUrl) {
+    origins.add(new URL(fallbackUrl).origin);
+  }
+  for (const item of (raw || "").split(",")) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries.
+    }
+  }
+  return origins;
 }
 
-// Mirrors MAX_UPLOAD_BYTES and SUPPORTED_EXTENSIONS in api/views.py and api/services.py.
-export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+export function getPortalReturnUrl(): string {
+  const fallbackUrl =
+    safeHttpUrl(runtimeConfig?.portalReturnUrl) ||
+    safeHttpUrl(import.meta.env.VITE_PORTAL_RETURN_URL);
 
+  const rawAllowed =
+    runtimeConfig?.portalAllowedOrigins !== undefined
+      ? runtimeConfig.portalAllowedOrigins
+      : import.meta.env.VITE_PORTAL_ALLOWED_ORIGINS;
+  const allowedOrigins = parseAllowedOrigins(rawAllowed, fallbackUrl);
+
+  const param = safeHttpUrl(new URLSearchParams(window.location.search).get("return_url"));
+  if (param && allowedOrigins.has(new URL(param).origin)) {
+    return param;
+  }
+  return fallbackUrl;
+}
+
+// Mirrors SUPPORTED_EXTENSIONS in api/services.py; file size limits are enforced by the API.
 export const SUPPORTED_EXTENSIONS = [
   ".zip",
   ".geojson",

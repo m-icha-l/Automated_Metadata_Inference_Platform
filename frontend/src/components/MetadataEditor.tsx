@@ -25,7 +25,9 @@ interface MetadataEditorProps {
   onProceedToQaqc: (validRecord: MetadataContent) => void;
 }
 
-const COMMON_TIMEZONES = [
+const PRIORITY_TIMEZONES = ["Europe/Helsinki", "UTC"] as const;
+
+const FALLBACK_TIMEZONES = [
   "Europe/Helsinki",
   "UTC",
   "Europe/Stockholm",
@@ -34,6 +36,23 @@ const COMMON_TIMEZONES = [
   "Europe/London",
   "America/New_York",
 ];
+
+function buildTimezoneOptions(): string[] {
+  let supported: string[] = FALLBACK_TIMEZONES;
+  if (typeof Intl !== "undefined" && typeof Intl.supportedValuesOf === "function") {
+    try {
+      supported = Intl.supportedValuesOf("timeZone");
+    } catch {
+      supported = FALLBACK_TIMEZONES;
+    }
+  }
+  const rest = supported.filter(
+    (tz) => !PRIORITY_TIMEZONES.includes(tz as (typeof PRIORITY_TIMEZONES)[number])
+  );
+  return [...PRIORITY_TIMEZONES, ...rest];
+}
+
+const TIMEZONE_OPTIONS = buildTimezoneOptions();
 
 function bboxToStrings(bbox: MetadataContent["bounding_box_bbox"]): [string, string, string, string] {
   if (!bbox || bbox.length !== 4) return ["", "", "", ""];
@@ -617,20 +636,25 @@ export function MetadataEditor({
                 <span>Timezone (IANA)</span>
                 <MissingTag path="temporal_extent.timezone" missing={missingFields} />
               </label>
-              <input
+              <select
                 id="meta-timezone"
-                className={`input${isMissing("temporal_extent.timezone") ? " input-missing" : ""}`}
-                type="text"
-                list="iana-timezones"
-                placeholder="Europe/Helsinki"
+                className={`select${isMissing("temporal_extent.timezone") ? " input-missing" : ""}`}
                 value={record.temporal_extent?.timezone || ""}
                 onChange={(e) => updateTemporal("timezone", e.target.value)}
-              />
-              <datalist id="iana-timezones">
-                {COMMON_TIMEZONES.map((tz) => (
-                  <option key={tz} value={tz} />
+              >
+                <option value="">-- Select timezone --</option>
+                {record.temporal_extent?.timezone &&
+                  !TIMEZONE_OPTIONS.includes(record.temporal_extent.timezone) && (
+                    <option value={record.temporal_extent.timezone}>
+                      {record.temporal_extent.timezone}
+                    </option>
+                  )}
+                {TIMEZONE_OPTIONS.map((tz) => (
+                  <option key={tz} value={tz}>
+                    {tz}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </div>
           </div>
         </div>

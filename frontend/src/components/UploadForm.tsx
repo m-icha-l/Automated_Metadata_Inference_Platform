@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import { ApiError, inferMetadata } from "../api/client";
-import { MAX_UPLOAD_BYTES, SUPPORTED_EXTENSIONS } from "../config";
+import { SUPPORTED_EXTENSIONS } from "../config";
 import type { InferResponse } from "../types/metadata";
 
 interface UploadFormProps {
@@ -38,12 +38,6 @@ export function UploadForm({ disabled, onInferred, onStartEmpty }: UploadFormPro
     if (!SUPPORTED_EXTENSIONS.includes(ext as (typeof SUPPORTED_EXTENSIONS)[number])) {
       setFile(null);
       setError(`Unsupported file type '${ext || "(none)"}'.`);
-      return;
-    }
-
-    if (selected.size > MAX_UPLOAD_BYTES) {
-      setFile(null);
-      setError("File exceeds the 200 MB upload limit.");
       return;
     }
 
@@ -129,7 +123,7 @@ export function UploadForm({ disabled, onInferred, onStartEmpty }: UploadFormPro
           </svg>
           <p className="dropzone-title">Drop a dataset file here, or click to browse</p>
           <p className="dropzone-hint">
-            Supported: {SUPPORTED_EXTENSIONS.join(", ")} (max 200 MB; shapefiles must be zipped)
+            Supported: {SUPPORTED_EXTENSIONS.join(", ")} (shapefiles must be zipped)
           </p>
           {file && (
             <div className="file-pill">

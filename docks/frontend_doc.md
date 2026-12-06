@@ -35,14 +35,15 @@ docker run -p 8080:80 \
   diwa-metadata-ui
 ```
 
-At container startup, `frontend/docker-entrypoint.d/40-diwa-config.sh` writes `/usr/share/nginx/html/config.js` from `VITE_API_BASE_URL` and `VITE_PORTAL_RETURN_URL`, so environment URLs can be changed without rebuilding the image.
+At container startup, `frontend/docker-entrypoint.d/40-diwa-config.sh` writes `/usr/share/nginx/html/config.js` from `VITE_API_BASE_URL`, `VITE_PORTAL_RETURN_URL`, and `VITE_PORTAL_ALLOWED_ORIGINS`, so environment URLs can be changed without rebuilding the image.
 
 ## Configuration
 
 | Variable | Purpose | Default |
 |---|---|---|
 | `VITE_API_BASE_URL` | Django REST API base URL reachable by the browser | `http://localhost:8000` |
-| `VITE_PORTAL_RETURN_URL` | Fallback portal URL for the post-submit handoff link (overridden by `?return_url=...`) | `""` |
+| `VITE_PORTAL_RETURN_URL` | Fallback portal URL for the post-submit handoff link (overridden by allowlisted `?return_url=...`) | `""` |
+| `VITE_PORTAL_ALLOWED_ORIGINS` | Comma-separated origins allowed for `?return_url=...` (fallback URL origin is also allowed) | `""` |
 
 Ensure the deployed UI origin is listed in the backend `CORS_ALLOWED_ORIGINS` environment variable (in `.env` for Django).
 
