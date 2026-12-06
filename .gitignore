@@ -6,3 +6,7 @@ env/
 db.sqlite3
 .DS_Store
 samples/NEON-DS-Sample-LiDAR-Point-Cloud.las
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+*.tsbuildinfo

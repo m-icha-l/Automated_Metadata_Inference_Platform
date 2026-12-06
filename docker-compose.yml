@@ -75,5 +75,37 @@ services:
       web:
         condition: service_healthy   # the catalogue view is created by web's migrations
 
+  ui:
+    image: node:20-alpine
+    container_name: diwa-ui
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0 --port 5173"
+    volumes:
+      - ./frontend:/app
+      - diwa-ui-node-modules:/app/node_modules
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_BASE_URL=${VITE_API_BASE_URL:-http://localhost:8000}
+      - VITE_PORTAL_RETURN_URL=${VITE_PORTAL_RETURN_URL:-}
+    depends_on:
+      web:
+        condition: service_healthy
+
+  # Production static UI container (port 8080 is in Django DEV_FRONTEND_ORIGINS).
+  ui-prod:
+    build: ./frontend
+    container_name: diwa-ui-prod
+    profiles: ["prod"]
+    ports:
+      - "8080:80"
+    environment:
+      - VITE_API_BASE_URL=${VITE_API_BASE_URL:-http://localhost:8000}
+      - VITE_PORTAL_RETURN_URL=${VITE_PORTAL_RETURN_URL:-}
+    depends_on:
+      web:
+        condition: service_healthy
+
 volumes:
   diwa-pgdata:
+  diwa-ui-node-modules:
