@@ -4,6 +4,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from django.conf import settings
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -28,7 +29,6 @@ from .serializers import (
 
 logger = logging.getLogger(__name__)
 
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 EMPTY = (None, "", [], {})
 
 
@@ -67,8 +67,8 @@ class InferMetadataView(APIView):
         serializer.is_valid(raise_exception=True)
         upload = serializer.validated_data["file"]
 
-        if upload.size > MAX_UPLOAD_BYTES:
-            return Response({"error": "File too large."},
+        if upload.size > settings.MAX_UPLOAD_MB * 1024 * 1024:
+            return Response({"error": f"File too large (limit {settings.MAX_UPLOAD_MB} MB)."},
                             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
         ext = Path(upload.name).suffix.lower()
         if ext not in services.SUPPORTED_EXTENSIONS:

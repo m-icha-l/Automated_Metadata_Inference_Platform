@@ -14,11 +14,13 @@ paths:
         content:
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/InferInput'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/InferInput'
-        required: true
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
       security:
       - cookieAuth: []
       - basicAuth: []
@@ -36,12 +38,6 @@ paths:
                 $ref: '#/components/schemas/Error'
           description: ''
         '413':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: ''
-        '501':
           content:
             application/json:
               schema:
@@ -99,9 +95,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Record'
           description: ''
-    put:
-      operationId: records_update
-      description: PUT /api/v1/records/<uuid>/ - Update record and create a new version.
+  /api/v1/records/{record_id}/xml/:
+    get:
+      operationId: records_xml_retrieve
+      description: |-
+        GET /api/v1/records/<uuid>/xml/ : the record's ISO 19139 XML.
+
+        Public, like the catalogue (task 9) that links to it as each record's alternate
+        representation: only APPROVED (published) records are served.
       parameters:
       - in: path
         name: record_id
@@ -111,22 +112,13 @@ paths:
         required: true
       tags:
       - records
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SubmitInput'
-        required: true
       security:
       - cookieAuth: []
       - basicAuth: []
+      - {}
       responses:
         '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Record'
-          description: 'Record successfully updated'
+          description: ISO 19139 XML document
   /api/v1/submit/:
     post:
       operationId: submit_create
@@ -198,17 +190,27 @@ paths:
               schema:
                 $ref: '#/components/schemas/ValidateResponse'
           description: ''
-        '501':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: ''
 components:
   schemas:
     BlankEnum:
       enum:
       - ''
+    DataTypeEnum:
+      enum:
+      - vector
+      - grid
+      - textTable
+      - tin
+      - stereoModel
+      - video
+      type: string
+      description: |-
+        * `vector` - vector
+        * `grid` - grid
+        * `textTable` - textTable
+        * `tin` - tin
+        * `stereoModel` - stereoModel
+        * `video` - video
     Distribution:
       type: object
       properties:
@@ -240,14 +242,43 @@ components:
       required:
       - is_complete
       - missing_fields
-    InferInput:
+    GeometryTypeEnum:
+      enum:
+      - complex
+      - composite
+      - curve
+      - point
+      - solid
+      - surface
+      type: string
+      description: |-
+        * `complex` - complex
+        * `composite` - composite
+        * `curve` - curve
+        * `point` - point
+        * `solid` - solid
+        * `surface` - surface
+    Histogram:
       type: object
+      description: |-
+        Value distribution for the QAQC screen. counts[i] is the number of values
+        between bin_edges[i] and bin_edges[i+1], so there is one more edge than count.
       properties:
-        file:
-          type: string
-          format: uri
+        bin_edges:
+          type: array
+          items:
+            type: number
+            format: double
+          minItems: 2
+        counts:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+          minItems: 1
       required:
-      - file
+      - bin_edges
+      - counts
     InferResponse:
       type: object
       properties:
@@ -320,6 +351,71 @@ components:
           $ref: '#/components/schemas/TemporalExtent'
         statistics:
           $ref: '#/components/schemas/Statistics'
+        dataset_date:
+          type: string
+          format: date
+          nullable: true
+          description: Creation date of the dataset. If empty, the start of temporal_extent
+            is used.
+        format:
+          type: string
+          description: File format, e.g. GTiff, LAS, GeoJSON
+        format_version:
+          type: string
+        data_type:
+          description: |-
+            ISO spatial representation type
+
+            * `vector` - vector
+            * `grid` - grid
+            * `textTable` - textTable
+            * `tin` - tin
+            * `stereoModel` - stereoModel
+            * `video` - video
+          oneOf:
+          - $ref: '#/components/schemas/DataTypeEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        geometry_type:
+          description: |-
+            For vector data
+
+            * `complex` - complex
+            * `composite` - composite
+            * `curve` - curve
+            * `point` - point
+            * `solid` - solid
+            * `surface` - surface
+          oneOf:
+          - $ref: '#/components/schemas/GeometryTypeEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        contact_name:
+          type: string
+        contact_organization:
+          type: string
+        contact_role:
+          oneOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        author_name:
+          type: string
+        author_organization:
+          type: string
+        author_email:
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        author_role:
+          oneOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        rights:
+          type: string
+          description: License or use constraints, e.g. CC-BY 4.0
+        language:
+          type: string
+          description: Metadata language code, e.g. en, fi
         distribution:
           allOf:
           - $ref: '#/components/schemas/Distribution'
@@ -393,6 +489,32 @@ components:
       - record
       - status
       - updated_at
+    RoleEnum:
+      enum:
+      - resourceProvider
+      - custodian
+      - owner
+      - user
+      - distributor
+      - originator
+      - pointOfContact
+      - principalInvestigator
+      - processor
+      - publisher
+      - author
+      type: string
+      description: |-
+        * `resourceProvider` - resourceProvider
+        * `custodian` - custodian
+        * `owner` - owner
+        * `user` - user
+        * `distributor` - distributor
+        * `originator` - originator
+        * `pointOfContact` - pointOfContact
+        * `principalInvestigator` - principalInvestigator
+        * `processor` - processor
+        * `publisher` - publisher
+        * `author` - author
     Statistics:
       type: object
       properties:
@@ -412,6 +534,8 @@ components:
           type: number
           format: double
           nullable: true
+        histogram:
+          $ref: '#/components/schemas/Histogram'
     SubmitInput:
       type: object
       properties:
@@ -420,6 +544,7 @@ components:
         qaqc_confirmed:
           type: boolean
           default: false
+          description: 'Must be true: the user confirmed the record on the QAQC screen.'
       required:
       - record
     SubmitResponse:

@@ -52,6 +52,7 @@ class ApiTestBase(TestCase):
             self.addCleanup(p.stop)
 
     def submit(self, record, **extra):
+        extra.setdefault("qaqc_confirmed", True)  # the UI sends true after the QAQC popup
         return self.client.post(
             "/api/v1/submit/", {"record": record, **extra}, format="json"
         )
@@ -194,9 +195,13 @@ class SubmitStorageTests(ApiTestBase):
         self.assertEqual(confirmation.confirmed_by, self.user)
         self.assertIsNotNone(confirmation.confirmed_at)
 
-    def test_no_confirmation_row_when_not_confirmed(self):
-        self.submit(VALID_RECORD)
-        self.assertEqual(QAQCConfirmation.objects.count(), 0)
+    def test_unconfirmed_submission_is_rejected_and_nothing_stored(self):
+        for extra in ({"qaqc_confirmed": False}, {}):
+            response = self.client.post("/api/v1/submit/", {"record": VALID_RECORD, **extra},
+                                        format="json")
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("qaqc_confirmed", response.data)
+        self.assertNothingStored()
 
     def test_failed_write_leaves_no_partial_rows(self):
         with patch("api.storage.QAQCConfirmation.objects.create",

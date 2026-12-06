@@ -33,6 +33,21 @@ services:
       - DB_USER=postgis
       - DB_NAME=diwa
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      - DJANGO_DEBUG=${DJANGO_DEBUG:-true}
+      - SECRET_KEY=${SECRET_KEY:-}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-200}
+      - DIWA_IDENTIFIER_PREFIX=${DIWA_IDENTIFIER_PREFIX:-diwa:}
+      - DIWA_DATA_BASE_URL=${DIWA_DATA_BASE_URL:-https://a3s.fi/CHANGE-ME-bucket}
+      - DIWA_DATA_OBJECT_NAME=${DIWA_DATA_OBJECT_NAME:-data.zip}
+      - METADATA_LANGUAGE=${METADATA_LANGUAGE:-en}
+      - METADATA_RIGHTS=${METADATA_RIGHTS:-}
+      - METADATA_ORGANIZATION=${METADATA_ORGANIZATION:-}
+      - METADATA_CONTACT_NAME=${METADATA_CONTACT_NAME:-}
+      - METADATA_CONTACT_ROLE=${METADATA_CONTACT_ROLE:-pointOfContact}
+      - METADATA_AUTHOR_NAME=${METADATA_AUTHOR_NAME:-}
+      - METADATA_AUTHOR_EMAIL=${METADATA_AUTHOR_EMAIL:-}
+      - METADATA_AUTHOR_ROLE=${METADATA_AUTHOR_ROLE:-author}
     healthcheck:
       # Healthy once migrations are done and the server answers.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/admin/login/')"]

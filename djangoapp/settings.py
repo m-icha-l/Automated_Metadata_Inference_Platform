@@ -24,13 +24,29 @@ if os.environ.get("GEOS_LIBRARY_PATH"):
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
+from django.core.exceptions import ImproperlyConfigured
+
+
+def _env_list(name):
+    """Comma-separated environment variable -> list of non-empty items."""
+    return [item.strip() for item in os.environ.get(name, "").split(",") if item.strip()]
+
+
+# Development is the default only inside docker-compose, which sets DJANGO_DEBUG=true.
+# Anywhere else (a server), DEBUG is off unless explicitly turned on.
+DEBUG = os.environ.get("DJANGO_DEBUG", "false").lower() in ("1", "true", "yes")
+
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-only-key')
+SECRET_KEY = os.environ.get("SECRET_KEY") or ("dev-only-key" if DEBUG else None)
+if not SECRET_KEY:
+    raise ImproperlyConfigured("Set SECRET_KEY in the environment when DJANGO_DEBUG is off.")
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Host names the server answers to, e.g. ALLOWED_HOSTS=diwa.example.fi
+# (with DEBUG on, Django already allows localhost).
+ALLOWED_HOSTS = _env_list("ALLOWED_HOSTS")
 
-ALLOWED_HOSTS = []
+# Largest file /infer/ accepts. Point clouds are often bigger than the 200 MB default.
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "200"))
 
 # CORS: which frontend addresses may call this API from a browser.
 # Set CORS_ALLOWED_ORIGINS in .env as a comma-separated list, e.g. the DIWA portal:
@@ -109,6 +125,8 @@ REST_FRAMEWORK = {
 SPECTACULAR_SETTINGS = {
     'TITLE': 'DIWA Metadata API',
     'VERSION': '1.0.0',
+    # author_role and contact_role share one ISO CI_RoleCode list: name it once.
+    'ENUM_NAME_OVERRIDES': {'RoleEnum': 'api.serializers.ISO_ROLE_CODES'},
     'SERVE_INCLUDE_SCHEMA': False,
 }
 
@@ -175,3 +193,26 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
+
+
+# DIWA settings (tasks 3, 5, 6). All can be set in .env; see .env.example.
+
+# Task 6: persistent identifier and access URL (api/identifiers.py). The scheme is still
+# to be agreed with DIWA, so these are stand-ins: diwa:<uuid> and an Allas URL.
+DIWA_IDENTIFIER_PREFIX = os.environ.get("DIWA_IDENTIFIER_PREFIX", "diwa:")
+DIWA_DATA_BASE_URL = os.environ.get("DIWA_DATA_BASE_URL", "https://a3s.fi/CHANGE-ME-bucket")
+DIWA_DATA_OBJECT_NAME = os.environ.get("DIWA_DATA_OBJECT_NAME", "data.zip")
+
+# Written into the XML when a record leaves these fields blank (blank is allowed).
+METADATA_DEFAULTS = {
+    "language": os.environ.get("METADATA_LANGUAGE", "en"),
+    "rights": os.environ.get("METADATA_RIGHTS", ""),
+    "contact_name": os.environ.get("METADATA_CONTACT_NAME", ""),
+    "contact_organization": os.environ.get("METADATA_ORGANIZATION", ""),
+    "contact_role": os.environ.get("METADATA_CONTACT_ROLE", "pointOfContact"),
+    "author_name": os.environ.get("METADATA_AUTHOR_NAME", ""),
+    "author_organization": os.environ.get("METADATA_ORGANIZATION", ""),
+    "author_email": os.environ.get("METADATA_AUTHOR_EMAIL", ""),
+    "author_role": os.environ.get("METADATA_AUTHOR_ROLE", "author"),
+}
+

@@ -14,6 +14,15 @@ ISO_TOPIC_CATEGORIES = [
     "structure", "transportation", "utilitiesCommunication",
 ]
 PROVENANCE_CHOICES = ["inferred", "user"]
+# ISO 19115 CI_RoleCode, for author_role / contact_role
+ISO_ROLE_CODES = [
+    "resourceProvider", "custodian", "owner", "user", "distributor", "originator",
+    "pointOfContact", "principalInvestigator", "processor", "publisher", "author",
+]
+# ISO 19115 MD_SpatialRepresentationTypeCode
+ISO_DATA_TYPES = ["vector", "grid", "textTable", "tin", "stereoModel", "video"]
+# ISO 19115 MD_GeometricObjectTypeCode
+ISO_GEOMETRY_TYPES = ["complex", "composite", "curve", "point", "solid", "surface"]
 
 
 class KeywordSerializer(serializers.Serializer):
@@ -96,6 +105,33 @@ class MetadataContentSerializer(serializers.Serializer):
     )
     temporal_extent = TemporalExtentSerializer(required=False)
     statistics = StatisticsSerializer(required=False)
+
+    # Inferred by the engine when possible, editable by the user.
+    dataset_date = serializers.DateField(
+        required=False, allow_null=True,
+        help_text="Creation date of the dataset. If empty, the start of temporal_extent is used.",
+    )
+    format = serializers.CharField(required=False, allow_blank=True,
+                                   help_text="File format, e.g. GTiff, LAS, GeoJSON")
+    format_version = serializers.CharField(required=False, allow_blank=True)
+    data_type = serializers.ChoiceField(choices=ISO_DATA_TYPES, required=False, allow_blank=True,
+                                        help_text="ISO spatial representation type")
+    geometry_type = serializers.ChoiceField(choices=ISO_GEOMETRY_TYPES, required=False,
+                                            allow_blank=True, help_text="For vector data")
+
+    # Optional. Blank values are filled from the server's METADATA_DEFAULTS (.env).
+    contact_name = serializers.CharField(required=False, allow_blank=True)
+    contact_organization = serializers.CharField(required=False, allow_blank=True)
+    contact_role = serializers.ChoiceField(choices=ISO_ROLE_CODES, required=False, allow_blank=True)
+    author_name = serializers.CharField(required=False, allow_blank=True)
+    author_organization = serializers.CharField(required=False, allow_blank=True)
+    author_email = serializers.EmailField(required=False, allow_blank=True)
+    author_role = serializers.ChoiceField(choices=ISO_ROLE_CODES, required=False, allow_blank=True)
+    rights = serializers.CharField(required=False, allow_blank=True,
+                                   help_text="License or use constraints, e.g. CC-BY 4.0")
+    language = serializers.CharField(required=False, allow_blank=True,
+                                     help_text="Metadata language code, e.g. en, fi")
+
     distribution = DistributionSerializer(
         read_only=True, help_text="Assigned by the server on submission"
     )
@@ -148,9 +184,19 @@ class ValidateResponseSerializer(serializers.Serializer):
 # submit 
 class SubmitInputSerializer(serializers.Serializer):
     record = MetadataContentSerializer()
-    # OPEN QUESTION (task 4): must API submissions carry a QAQC confirmation?
-    # Stored with the record history but not enforced yet.
-    qaqc_confirmed = serializers.BooleanField(default=False)
+    # Task 4: the user must confirm location, time and values on the QAQC screen.
+    # The confirmation (who, when, which version) is stored with the record history.
+    qaqc_confirmed = serializers.BooleanField(
+        default=False,
+        help_text="Must be true: the user confirmed the record on the QAQC screen.",
+    )
+
+    def validate_qaqc_confirmed(self, value):
+        if not value:
+            raise serializers.ValidationError(
+                "Confirm location, time and values on the QAQC screen before submitting."
+            )
+        return value
 
 
 class SubmitResponseSerializer(serializers.Serializer):

@@ -1,0 +1,65 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     25.47,
+     65.01
+    ]
+   },
+   "properties": {
+    "name": "Site A",
+    "depth_m": 3.2,
+    "sampled": "2025-07-15T09:00:00Z"
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     25.52,
+     65.03
+    ]
+   },
+   "properties": {
+    "name": "Site B",
+    "depth_m": 5.8,
+    "sampled": "2025-07-15T09:00:00Z"
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     25.44,
+     64.99
+    ]
+   },
+   "properties": {
+    "name": "Site C",
+    "depth_m": 1.9,
+    "sampled": "2025-07-15T09:00:00Z"
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     25.58,
+     65.05
+    ]
+   },
+   "properties": {
+    "name": "Site D",
+    "depth_m": 7.4,
+    "sampled": "2025-07-15T09:00:00Z"
+   }
+  }
+ ]
+}

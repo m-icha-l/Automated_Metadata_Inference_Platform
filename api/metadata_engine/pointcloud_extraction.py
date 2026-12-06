@@ -177,7 +177,12 @@ def extract_pointcloud_fields(file_path: str) -> dict:
         "keywords": keywords,
         "crs": crs_str,
         "bbox": bbox,
-        "temporal_extent": filename_temporal,
+        # A date in the file name wins; otherwise the LAS header's creation date
+        # as a one-day period the user can correct on the QAQC screen.
+        "temporal_extent": filename_temporal or (
+            {"start": creation_date + "T00:00:00", "end": creation_date + "T23:59:59"}
+            if creation_date else {}
+        ),
         "identification_creation": creation_date,
         "format": "LAZ" if ext == ".laz" else "LAS",
         "format_version": version,

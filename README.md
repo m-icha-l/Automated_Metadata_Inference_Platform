@@ -33,7 +33,7 @@ back to the portal to finish the upload.
  │  Django REST API   (api/views.py -> api/services.py)     │
  │                                                          │
  │   3. Inference engine  (api/metadata_engine/)            │
- │      ├─ rasters: GDAL band statistics                    │
+ │      ├─ rasters: GDAL -> CRS, bbox, dates, statistics    │
  │      ├─ vector / tabular: GDAL-OGR, CSV/Excel parsing,   │
  │      │   filename mining -> CRS, bbox, dates, keywords   │
  │      ├─ point clouds (LAS/LAZ): header via laspy ->      │
@@ -79,10 +79,10 @@ back to the portal to finish the upload.
 | # | Where | What happens |
 |---|-------|--------------|
 | 1 | Portal | Upload button redirects the user to this service's interface. |
-| 2 | Interface -> API | File is sent to `POST /api/v1/infer/`. Checks: login, max 200 MB, extension allow-list. The file is written to a temp dir and deleted afterwards; **only metadata is kept**. |
+| 2 | Interface -> API | File is sent to `POST /api/v1/infer/`. Checks: login, size limit (`MAX_UPLOAD_MB`, default 200), extension allow-list. The file is written to a temp dir and deleted afterwards; **only metadata is kept**. |
 | 3 | Engine | `infer_metadata()` extracts what it can with GDAL/OGR (or laspy for point clouds). `detect_gaps()` marks each field `inferred` or `missing`. The adapter converts the result to the API record format. |
 | 4 | Interface | User sees the pre-filled form with gaps highlighted. `POST /validate/` returns `is_valid`, `gap_report` and `schema_errors` without storing anything. |
-| 5 | Interface | Confirmation popup shows location, dates/timezone and value distribution. The user confirms. |
+| 5 | Interface | Confirmation popup shows location, dates/timezone and value distribution (`statistics.histogram`). The user confirms; `/submit/` refuses records without `qaqc_confirmed: true`. |
 | 6 | API | `POST /api/v1/submit/` runs the same gate as `/validate/`, so API clients cannot skip gap detection or schema validation. Then it assigns an identifier and stores everything atomically. |
 | 7 | Portal | User returns to the portal to finish the upload, using the `access_url` from step 6. |
 
@@ -94,10 +94,11 @@ so an empty `schema_errors` then means the schema check was skipped, not that it
 
 ## Plan and status
 
-**Status as of 30 Nov 2026 (commit `9533b4f`).** The inference engine (including point
-clouds) and the XML generation/validation steps were run against sample files, and the
-point cloud test script passes. The API and storage layers are covered by the automated
-tests in `api/tests.py`, which replace the engine with fakes.
+**Status as of 6 Dec 2026.** The whole backend pipeline runs on every file in `samples/`
+(GeoTIFF, ASCII grid, NetCDF, LAS, CSV, GeoJSON) without fakes: upload, inference, gap
+report, submission, ISO 19139 XML and XSD validation (`api/tests_end_to_end.py`). The
+catalogue (OGC API - Records) serves submitted records. The UI and the portal hand-off are
+not in this repo.
 
 Status values: **Implemented**, **Partial** (works, with limits noted), **Placeholder**,
 **Not in this repo yet**, **Not started**.
@@ -107,12 +108,13 @@ Status values: **Implemented**, **Partial** (works, with limits noted), **Placeh
 | Stage | Status | Notes |
 |-------|--------|-------|
 | 1. Portal upload button -> our interface | Not started | No redirect or integration with the portal. |
-| 2. File upload to the service | Implemented | `POST /infer/`: authentication, 200 MB limit, extension allow-list, sanitised temp file. |
-| 3. Engine infers metadata | Partial | Vector, tabular and point cloud (LAS/LAZ) files give CRS, bbox, keywords and statistics; dates only where the filename or a date column provides them. Rasters give band statistics only. See [Metadata inference](#metadata-inference). |
+| 2. File upload to the service | Implemented | `POST /infer/`: authentication, size limit (`MAX_UPLOAD_MB`), extension allow-list, sanitised temp file. |
+| 3. Engine infers metadata | Implemented | Rasters, vector, tabular and point cloud files: CRS, bbox, dates where the file has them, format, data/geometry type, keywords, statistics and a value histogram. See [Metadata inference](#metadata-inference). |
 | 4. User reviews and fills gaps | Partial | API side implemented (gap report, `/validate/`). Form UI not in this repo yet. |
-| 5. Visual confirmation popup | Partial | Storage side implemented (`QAQCConfirmation`, `qaqc_confirmed` flag). Popup UI not in this repo yet. The flag is stored but not enforced. |
-| 6. Save as ISO 19139 | Partial | XML is generated, passes XSD validation, and is stored with versioning and provenance. Some required fields do not reach the XML yet; see [Current behaviour and limitations](#current-behaviour-and-limitations). |
+| 5. Visual confirmation popup | Partial | API side implemented: `/submit/` requires `qaqc_confirmed: true` and stores the confirmation. Popup UI not in this repo yet. |
+| 6. Save as ISO 19139 | Implemented | Every record field reaches the XML, which passes XSD validation, and is stored with versioning and provenance. |
 | 7. Finish upload back on the portal | Not started | No return redirect, no hand-off to the portal, and nothing uploads the data file to the `access_url`. |
+| 8. Catalogue (OGC API - Records) | Implemented | pygeoapi at port 5050 with `bbox`, `datetime` and `q` search. See [Catalogue](#catalogue-ogc-api---records). |
 
 ### Components and status
 
@@ -122,13 +124,14 @@ the docstrings in `services.py` are the contract.
 
 | Task | Component / function | Status | Notes |
 |------|----------------------|--------|-------|
-| 1 Inference | `infer(path, ext)`; owns `SUPPORTED_EXTENSIONS` | Partial | Returns a draft record dict; raises `UnreadableFile` for corrupt input. Vector, tabular and LAS/LAZ implemented. Rasters: statistics only. EXIF not implemented. |
+| 1 Inference | `infer(path, ext)`; owns `SUPPORTED_EXTENSIONS` | Implemented | Returns a draft record dict; raises `UnreadableFile` with a readable message for unsupported or unreadable input. EXIF (photos) not implemented. |
 | 3 Form | none (UI) | Not in this repo yet | Build against `openapi.yaml`; ask the API for gaps rather than keeping a separate required-field list. |
-| 4 QAQC screen | none (UI) | Not in this repo yet | Map, dates + timezone, value chart. Should fill `QAQCConfirmation.checks`. |
-| 5 Schema validation | `to_xml(record)`, `validate_xml(xml)` | Partial | ISO 19139 XML (pygeometa) and XSD validation both run. See limitations on which fields reach the XML. |
-| 6 Identifier and URL | `assign_identifier(record)` | Placeholder | See [Current behaviour and limitations](#current-behaviour-and-limitations). Only `identifiers.py` needs to change to switch mechanism. |
+| 4 QAQC screen | none (UI) | Not in this repo yet | Map, dates + timezone, value histogram (`statistics.histogram`). Send `qaqc_confirmed: true` on submit. |
+| 5 Schema validation | `to_xml(record)`, `validate_xml(xml)` | Implemented | ISO 19139 XML (pygeometa) and XSD validation. Schematron / INSPIRE checks not added. |
+| 6 Identifier and URL | `assign_identifier(record)` | Placeholder | `diwa:<uuid>` and an Allas-style URL, configurable in `.env`. Final scheme to be chosen with DIWA; only `identifiers.py` needs to change. |
 | 7 API | views, serializers, OpenAPI | Implemented | |
-| 8 Storage | `store_record(...)`, models | Implemented | PostgreSQL/PostGIS, one transaction. |
+| 8 Storage | `store_record(...)`, models | Implemented | PostgreSQL/PostGIS, one transaction. Editing a published record (version 2+) is not implemented. |
+| 9 Catalogue | pygeoapi + `catalogue/diwa_records.py` | Implemented | Reads the `catalogue_record` database view. |
 
 To change the record format, edit `api/serializers.py` and tell the group, because the form,
 the QAQC screen and the engine adapter all build on it.
@@ -138,18 +141,21 @@ the QAQC screen and the engine adapter all build on it.
 ## What works today
 
 - Authenticated REST API with Swagger UI and a generated OpenAPI file (`openapi.yaml`)
-- File upload with a 200 MB limit, an extension allow-list and sanitised temp-file handling; the uploaded file is not kept
-- Inference from vector files (`.geojson`, `.json`, `.kml`, zipped shapefiles) and tabular files with lat/lon columns (`.csv`, `.txt`, `.xls`, `.xlsx`): title (from filename), keywords (from column/attribute names), CRS, bounding box, temporal extent, format, geometry type and numeric statistics. Checked on small CSV and GeoJSON test files.
-- Inference from point clouds (`.las`, `.laz`), read from the file header without loading the points: CRS (from the WKT record or the older GeoTIFF keys), bounding box converted to WGS84, Z range, mean elevation, and keywords from the classification codes present (e.g. ground, building). Checked on the synthetic files in `test_pointcloud.py` and on the sample `samples/utm15.las`.
-- Raster band statistics (min, max, mean, nodata per band), checked on the two GeoTIFFs in `samples/`
+- File upload with a configurable size limit (`MAX_UPLOAD_MB`, default 200), an extension allow-list and sanitised temp-file handling; the uploaded file is deleted after inference
+- Inference from rasters (`.tif`, `.tiff`, `.asc`, `.nc`, `.hdf`, `.hdf5`): CRS, bounding box (WGS84), format and per-band statistics without nodata
+- Inference from vector files (`.geojson`, `.json`, `.kml`, zipped shapefiles) and tabular files with lat/lon columns (`.csv`, `.txt`, `.xls`, `.xlsx`): title, keywords, CRS, bounding box, temporal extent, format, geometry type and numeric statistics
+- Inference from point clouds (`.las`, `.laz`) from the header without loading the points: CRS, WGS84 bounding box, Z range, mean elevation, creation date (also used as the time period when the file name has no date), LAS version and keywords from the classification codes
+- A 20-bin value histogram for the QAQC screen, for every file type
 - Every value tagged `inferred` or `user` (provenance)
 - Gap detection against a fixed list of required fields
-- ISO 19139 XML generation and XSD validation (bundled ISO 19139 / GML / XLink schemas). Checked on the team's `filled_example.json` and on a record built through the API adapter; both validate.
-- One validation gate shared by `/validate/` and `/submit/`
+- ISO 19139 XML with every record field (including topic category, lineage, time period in the user's time zone, dataset date, format, contacts and rights) and XSD validation against the bundled schemas
+- One validation gate shared by `/validate/` and `/submit/`; `/submit/` also requires the QAQC confirmation
 - Atomic storage in PostgreSQL/PostGIS: record, immutable version history, provenance tags, QAQC confirmation, spatial footprint
+- Public OGC API - Records catalogue (pygeoapi) with `bbox`, `datetime` and `q` search, linking each record's ISO XML
 - Paginated record retrieval and a read-only Django admin
-- Docker setup (PostGIS + Django)
-- Automated API tests (`api/tests.py`) for authentication, inference, validation, the submit gate, storage and retrieval; the engine is replaced by fakes in these tests
+- Settings from `.env` (see `.env.example`); CORS for a browser frontend
+- Docker setup (PostGIS + Django + pygeoapi)
+- Automated tests: API tests with fakes (`api/tests.py`), real end-to-end tests on all samples (`api/tests_end_to_end.py`), engine tests
 
 ---
 
@@ -158,34 +164,29 @@ the QAQC screen and the engine adapter all build on it.
 These are the facts a reader of the code would otherwise have to discover.
 
 **Inference**
-- Raster files return band statistics only. CRS, bounding box, dates, title and format are not extracted from rasters and appear as gaps.
-- The engine never returns a time zone, so `temporal_extent.timezone` (a required field) is always filled in by the user.
-- Point clouds: only `.las` and `.laz` are supported. Other formats (e.g. `.e57`, `.ply`, `.xyz`) are not.
-- Point clouds: the temporal extent comes only from the filename. The creation date in the LAS header is read by the engine but is not used for it, so start and end dates are usually entered by the user. A file with no CRS gets no bounding box.
-- Point clouds: the engine also extracts format, format version, creation date, point count and point format. The API adapter does not pass these on yet, so they do not reach the record or the XML.
-- Point clouds: the mean-elevation pass reads the points in chunks and is skipped above 100 million points (the Z range still comes from the header). Only small files have been tried: synthetic ones and a 472-byte real sample. Large files have not been tested.
-- `.nc`, `.hdf` and `.hdf5` are accepted and go through the same GDAL raster path as GeoTIFF. They have not been tried.
-- `exif` is listed in `requirements.txt` but no code uses it; image/EXIF inference is not implemented.
-- A standalone `.shp` is rejected; shapefiles must be uploaded in a `.zip`.
-- The two Datastream samples in `samples/` (an `.xlsx` and a `.zip` of CSV files) are currently rejected as unreadable: the spreadsheet has no recognisable lat/lon columns, and the zip holds no vector dataset.
-
-**Uploads**
-- The upload limit is 200 MB (`MAX_UPLOAD_BYTES` in `api/views.py`). Point cloud files are often larger; the limit has not been changed for them.
+- The engine never returns a time zone, so `temporal_extent.timezone` (a required field) is always filled in by the user. Dates read from files keep their UTC offset when the file states one.
+- Rasters without a CRS (e.g. an `.asc` without its `.prj`) get no CRS or bounding box; the user enters them.
+- NetCDF and HDF files with several variables/datasets are rejected with a message asking for a single dataset. Files with one dataset work.
+- A raster whose cells are all nodata gets statistics without a histogram.
+- Point clouds: only `.las` and `.laz`. The mean-elevation pass is skipped above 100 million points (the Z range still comes from the header).
+- Not supported, with a clear error from `/infer/`: photos (`.jpg` etc.; `exif` is in `requirements.txt` but unused), the Datastream samples (an `.xlsx` without lat/lon columns, a `.zip` of CSV time series), a standalone `.shp` (upload shapefiles as `.zip`).
 
 **ISO 19139 output**
-- With the default mapper (`USE_ENGINE_MAPPER = True`), the XML is schema-valid but does **not** contain `topic_category`, `lineage`, `temporal_extent` or the time zone, even though gap detection requires them and the user supplies them. Title, abstract, keywords, bounding box, contact email and distribution info are written.
-- The alternative mapper (`USE_ENGINE_MAPPER = False`, `api/mcf.py`) is meant to cover those fields, but currently fails with an error (`'dict object' has no attribute 'dates'`).
-- Author and contact organisation/name/role, rights, format version and similar fields are written as blank or default values (`ENGINE_DEFAULTS` in `engine_adapters.py`). The dataset date is a placeholder (today's date).
+- Blank optional fields (organisation, contact/author name and role, rights, language) are filled from `METADATA_DEFAULTS` (`.env`); blank is allowed.
+- The dataset date is the inferred or user-entered `dataset_date`, else the start of the time period.
+- pygeometa writes the old GML namespace; `to_xml()` in `engine_adapters.py` switches it to GML 3.2 so the time period validates against the ISO 19139 (2007) schemas.
 
 **Submission and storage**
-- `qaqc_confirmed` is stored with the record history but is not required to submit.
-- A successful submit becomes `APPROVED` immediately; there is no review step.
-- Records can only be read by logged-in users.
-- The identifier is `diwa:<uuid>` and the access URL is built from an Allas-style bucket URL (`https://a3s.fi/<bucket>/<uuid>/data.zip`) with a placeholder bucket. The final identifier mechanism (DOI, Handle, URN) has not been chosen. The uploader must store the data file under exactly this object key.
+- `/submit/` rejects `qaqc_confirmed: false` (400).
+- A successful submit becomes `APPROVED` immediately and appears in the public catalogue; there is no review step.
+- The ISO XML endpoint and the catalogue are public; the record list and detail endpoints need login.
+- The identifier is `<DIWA_IDENTIFIER_PREFIX><uuid>` and the access URL `<DIWA_DATA_BASE_URL>/<uuid>/<DIWA_DATA_OBJECT_NAME>`, by default `diwa:` and a placeholder Allas bucket. Nothing stores the data file there; the portal has to.
+- A published record cannot be edited yet (no version 2).
 - Bounding boxes that cross the antimeridian are stored without a footprint polygon.
 
 **Deployment**
-- Settings are for development (`DEBUG = True`, `ALLOWED_HOSTS = []`, default `SECRET_KEY`). No authentication class beyond Django's defaults is configured in `REST_FRAMEWORK`. Not production-ready.
+- `docker-compose.yml` runs Django's development server with `DJANGO_DEBUG=true`. For a server set `DJANGO_DEBUG=false`, `SECRET_KEY` and `ALLOWED_HOSTS`, and run behind a production web server.
+- Login is a stand-in: Django's built-in session login (and HTTP basic auth for scripts).
 
 ---
 
@@ -224,8 +225,10 @@ Python, GDAL, GEOS or PostGIS on your computer.
 
    - Swagger UI (API documentation): http://127.0.0.1:8000/api/v1/docs/
    - Admin (read-only view of the stored data): http://127.0.0.1:8000/admin/
+   - Catalogue (OGC API - Records): http://localhost:5050
 
-   Log in at `/admin/` first. All endpoints require authentication.
+   Log in at `/admin/` first. The API endpoints require authentication; the catalogue and
+   each record's ISO XML are public.
 
 GDAL is installed by the `Dockerfile` to match the system `libgdal`, which is why it is
 commented out in `requirements.txt`.
@@ -237,8 +240,10 @@ commented out in `requirements.txt`.
 | Start in the background | `docker compose up -d` |
 | Stop | `docker compose down` |
 | Follow the logs | `docker compose logs -f web` |
-| Run the tests | `docker compose exec web python manage.py test api` |
+| Run all tests (API, engine, end-to-end) | `docker compose exec web python manage.py test api` |
+| Run only the end-to-end test on `samples/` | `docker compose exec web python manage.py test api.tests_end_to_end` |
 | Run the point cloud check | `docker compose exec web python -m api.metadata_engine.test_pointcloud` |
+| Run the raster check | `docker compose exec web python -m api.metadata_engine.test_raster` |
 | Create migrations after changing `models.py` | `docker compose exec web python manage.py makemigrations api` |
 | Apply migrations | `docker compose exec web python manage.py migrate` |
 | Export the OpenAPI file | `docker compose exec web python manage.py spectacular --validate --file openapi.yaml` |
@@ -256,8 +261,9 @@ which adds `laspy`).
   Put the original password back in `.env`, or reset with `docker compose down -v`.
 - **`service "web" is not running`:** the container stopped. Run `docker compose logs web`
   to see why.
-- **`port is already allocated`:** another program uses port 5432 or 8000. Stop it, or
-  change the port mapping in `docker-compose.yml`.
+- **`port is already allocated`:** another program uses port 5432, 8000 or 5050. Stop it, or
+  change the port mapping in `docker-compose.yml`. (The catalogue uses 5050 because macOS
+  AirPlay takes 5000.)
 - **`DB_PASSWORD` error on start:** `.env` is missing, or it is not in the same folder as
   `docker-compose.yml`.
 - **`No module named 'laspy'`:** the image was built before point cloud support was added.
@@ -291,6 +297,7 @@ Use this if you prefer your own Python environment. The database still runs in D
 
    ```bash
    export DB_PASSWORD=...        # same as in .env
+   export DJANGO_DEBUG=true      # development mode (docker-compose sets this for you)
    export GDAL_LIBRARY_PATH=/path/to/libgdal.dylib   # only if Django can't find GDAL
    export GEOS_LIBRARY_PATH=/path/to/libgeos_c.dylib # only if Django can't find GEOS
    ```
@@ -312,31 +319,48 @@ Use this if you prefer your own Python environment. The database still runs in D
 python3 manage.py test api
 ```
 
-The API tests replace the engine functions with fakes, so they run without the engine
-working. Django creates and deletes a temporary `test_diwa` database.
+Django creates and deletes a temporary `test_diwa` database.
 
-Engine checks:
-- `api/metadata_engine/test_pointcloud.py` is a standalone script that builds small LAS/LAZ
-  files, runs the engine on them and on `samples/utm15.las`, and checks the results.
-  Run it with `python -m api.metadata_engine.test_pointcloud`.
-- `api/metadata_engine/test_vector.py` is a Django test for vector extraction.
-- `api/metadata_engine/tests.py` is empty.
+- `api/tests.py`: API gate, storage, retrieval, catalogue view, CORS. The engine and XML
+  steps are replaced by fakes here, so these run fast.
+- `api/tests_end_to_end.py`: **no fakes.** Every file in `samples/` (up to 50 MB) goes
+  through `/infer/` -> fill only the gaps -> `/submit/`, and the stored XML must pass the XSD
+  and contain every field. Also checks that unsupported files get a clear error.
+- `api/metadata_engine/test_vector.py`: Django test for vector extraction.
+- `api/metadata_engine/test_pointcloud.py` and `test_raster.py`: standalone scripts
+  (`python -m api.metadata_engine.test_pointcloud`, `...test_raster`).
 
 ---
 
 ## Endpoints
 
-All endpoints require authentication (session login, or HTTP basic auth for scripts).
+The API endpoints require authentication (session login, or HTTP basic auth for scripts),
+except the ISO XML of published records.
 
 | Method and path | Purpose | Responses |
 |---|---|---|
-| `POST /api/v1/infer/` | Upload a file (multipart `file`), get a draft record and gap report. Fields it fills are tagged `inferred`. | 200, 400 (bad, unreadable or unsupported file), 413 (too large) |
+| `POST /api/v1/infer/` | Upload a file (multipart `file`), get a draft record and gap report. Fields it fills are tagged `inferred`. | 200, 400 (bad, unreadable or unsupported file, with an `error` message), 413 (too large) |
 | `POST /api/v1/validate/` | Body `{"record": {...}}`. Returns `is_valid`, `gap_report`, `schema_errors`. Always 200 so forms can render the result. | 200 |
-| `POST /api/v1/submit/` | Body `{"record": {...}, "qaqc_confirmed": bool}`. Runs the same checks, assigns an identifier, stores the record. | 201 (returns `record_id`, `version`, `identifier`, `access_url`), 422 (gaps or schema errors; nothing stored) |
+| `POST /api/v1/submit/` | Body `{"record": {...}, "qaqc_confirmed": true}`. Runs the same checks, assigns an identifier, stores the record. | 201 (returns `record_id`, `version`, `identifier`, `access_url`), 400 (`qaqc_confirmed` not true), 422 (gaps or schema errors; nothing stored) |
 | `GET /api/v1/records/` | Approved records, newest first, paginated (50 per page, `?page=`, `?page_size=` up to 200). | 200 |
 | `GET /api/v1/records/<uuid>/` | One approved record by its UUID (the `record_id` from `/submit/`, not the `diwa:` identifier). | 200, 404 |
+| `GET /api/v1/records/<uuid>/xml/` | The record's ISO 19139 XML. **Public.** | 200, 404 |
 | `GET /api/v1/docs/` | Swagger UI. | |
 | `GET /api/v1/schema/` | OpenAPI description. | |
+
+### Catalogue (OGC API - Records)
+
+pygeoapi (service `catalogue`, http://localhost:5050) serves every `APPROVED` record from the
+`catalogue_record` database view (`api/migrations/0004_catalogue_view.py`) through
+`catalogue/diwa_records.py`. A submitted record appears immediately. Public, CORS enabled.
+
+- Browse: http://localhost:5050/collections/metadata/items (add `?f=json` for JSON)
+- Search: `bbox=west,south,east,north`, `datetime=start/end` (`..` = open; matches records
+  whose time period overlaps), `q=words` (every word must appear in title, abstract,
+  keywords, topic or lineage). Example: `?q=lidar&bbox=19,59,32,71`
+- Each record links to its ISO XML (`rel: alternate`) and the data (`rel: enclosure`).
+
+If the record format or `MetadataRecord` changes, update the view in a new migration.
 
 ---
 
@@ -355,7 +379,12 @@ serializer; completeness is enforced by gap detection.
 | `crs` | e.g. `EPSG:3067` |
 | `bounding_box_bbox` | `[west, south, east, north]`, WGS84 degrees |
 | `temporal_extent` | `{start, end, timezone}`; datetimes plus an IANA zone such as `Europe/Helsinki` |
-| `statistics` | `{min, max, mean, nodata}` (first band / first numeric field / Z for point clouds) |
+| `statistics` | `{min, max, mean, nodata, histogram}` (first band / first numeric field / Z for point clouds). `histogram` is `{bin_edges: [21], counts: [20]}` for the QAQC chart |
+| `dataset_date` | date the dataset was created (inferred from file tags or LAS header when present) |
+| `format`, `format_version` | e.g. `GTiff`, `LAS` `1.4`; inferred |
+| `data_type` | ISO spatial representation type: `vector`, `grid`, ...; inferred |
+| `geometry_type` | ISO geometric object type: `point`, `curve`, `surface`, ...; inferred for vector data |
+| `contact_name`, `contact_organization`, `contact_role`, `author_name`, `author_organization`, `author_email`, `author_role`, `rights`, `language` | optional; blank values come from `METADATA_DEFAULTS` (`.env`). Roles are ISO `CI_RoleCode` values |
 | `provenance` | `{field_name: "inferred" or "user"}` |
 | `distribution` | `{identifier, access_url}`, read-only, set by the server on submit |
 
@@ -370,13 +399,13 @@ API for gaps rather than keep its own list.
 
 | Input | Extension | What is extracted |
 |-------|-----------|-------------------|
-| Rasters | `.tif .tiff .asc .hdf .hdf5 .nc` | Per-band min / max / mean / nodata (GDAL) |
+| Rasters | `.tif .tiff .asc .hdf .hdf5 .nc` | CRS, WGS84 bbox, format, per-band min / max / mean / nodata and histogram (nodata excluded) (GDAL) |
 | Vector | `.geojson .json .kml` | CRS, bounding box, geometry type, numeric stats, format |
 | Tabular | `.csv .txt .xls .xlsx` | Lon/lat columns -> bbox, date columns -> temporal extent, numeric stats |
 | Archives | `.zip` | Zipped shapefiles are opened via GDAL `/vsizip/` (shapefiles must be zipped; `.shp` alone is not accepted) |
 | Point clouds | `.las .laz` | From the header: CRS, WGS84 bbox, Z range, creation date, LAS version, point format, point count. From one pass over the points: mean Z and classification classes (as keywords) |
 
-Anything the engine cannot find becomes a **gap** the user fills in. Fields that cannot be
+Every file type also returns a 20-bin value histogram. Anything the engine cannot find becomes a **gap** the user fills in. Fields that cannot be
 machine-mined (abstract, lineage, contact, topic category, time zone) are expected to come
 from the user. Titles are derived from the filename and keywords from column, attribute or
 classification names, so users will usually want to edit them.
@@ -389,7 +418,7 @@ The engine processes geospatial datasets in two stages.
 
 **Stage 1: metadata extraction**
 1. `inference.py` reads the uploaded file and calls `metadata_extraction.py`.
-2. `metadata_extraction.py` extracts the available metadata. It picks the extractor by file type: `pointcloud_extraction.py` for LAS/LAZ, `vector_extraction.py` for vector and tabular files, GDAL band statistics for rasters.
+2. `metadata_extraction.py` extracts the available metadata. It picks the extractor by file type: `pointcloud_extraction.py` for LAS/LAZ, `vector_extraction.py` for vector and tabular files, `raster_extraction.py` for rasters.
 3. The result is a dict of ISO-related fields, each `{"value": ..., "status": "inferred" | "missing"}` (see `json/filled_example.json` for an example).
 
 **Stage 2: ISO 19139 XML generation and validation**
@@ -405,15 +434,17 @@ The engine processes geospatial datasets in two stages.
 | File | Purpose | Status |
 |---|---|---|
 | `inference.py` | Entry point; picks the extractor by extension | Works |
-| `metadata_extraction.py` | Raster statistics, dispatches to the other extractors, tags gaps | Works; rasters give statistics only |
+| `metadata_extraction.py` | Dispatches to the extractors, tags gaps | Works |
+| `raster_extraction.py` | Raster extraction (CRS, bbox, nodata-safe stats and histogram, in chunks) | Works on all raster samples |
 | `vector_extraction.py` | Vector and tabular extraction (CRS, bbox, dates, keywords, stats) | Works on test files |
-| `pointcloud_extraction.py` | LAS/LAZ extraction via laspy (header, CRS, WGS84 bbox, Z stats, class keywords) | Works on test files; large files untested |
-| `iso_mapping.py` | Maps metadata into an ISO structure (YAML) | Works; does not map topic category, lineage, temporal extent |
-| `xml_generation.py` | ISO 19139 XML generation | Works |
+| `pointcloud_extraction.py` | LAS/LAZ extraction via laspy (header, CRS, WGS84 bbox, Z stats, class keywords) | Works, incl. a 6.6M-point file |
+| `histogram.py` | Shared 20-bin histogram helper | Works |
+| `iso_mapping.py` | Maps metadata into an ISO structure (YAML) | Works; topic category, time period and lineage are added by the adapter |
+| `xml_generation.py` | ISO 19139 XML generation from a JSON file or dict | Works (the API builds its XML in `to_xml()`) |
 | `xml_validation.py` | XSD validation | Works |
-| `test_pointcloud.py` | Point cloud check script | Passes |
-| `test_vector.py` | Vector extraction Django test | Exists |
-| `tests.py` | Engine tests | Empty |
+| `test_raster.py`, `test_pointcloud.py` | Check scripts | Pass |
+| `test_vector.py` | Vector extraction Django test | Passes |
+| `tests.py` | Engine tests | Empty; real end-to-end tests are in `api/tests_end_to_end.py` |
 
 | Folder | Purpose |
 |---|---|
@@ -429,23 +460,21 @@ The engine is kept as it is. Everything that connects it to the API is in
 
 - **`infer(path, ext)`** runs `infer_metadata()` and converts its output to the API record
   format. Only fields that were actually found are kept; the API then tags them `inferred`.
-  Fields forwarded today: title, abstract, CRS, contact email, keywords, temporal extent,
-  bounding box and statistics.
-- **`to_xml(record)`** converts an API record to the engine's flat format (defaults from
-  `ENGINE_DEFAULTS`), calls `iso_mapping.map_iso_metadata()`, and produces ISO 19139 XML
-  with pygeometa.
+  Fields forwarded: title, abstract, CRS, contact email, keywords, temporal extent, bounding
+  box, statistics with histogram, format, format version, data type (`raster` becomes ISO
+  `grid`), geometry type and dataset date.
+- **`to_xml(record)`** converts an API record to the engine's flat format, filling blank
+  optional fields from `settings.METADATA_DEFAULTS` and writing the time period in the
+  record's time zone. It calls `iso_mapping.map_iso_metadata()`, adds topic category, time
+  period and lineage (which the mapper does not write), writes the XML with pygeometa, and
+  declares the GML 3.2 namespace.
 - **`validate_xml(xml)`** runs `validate_iso19139()` and returns its errors as a list of
   `"line N: message"` strings.
 
-`USE_ENGINE_MAPPER = True` selects the engine's mapper for XML. `False` selects `mcf.py`,
-which is intended to also write temporal extent, topic category, lineage and keyword
-thesauri (currently failing; see limitations).
-
-Two changes were made to the engine for this: `map_iso_metadata()` takes a dict already in
-memory (instead of a JSON file) and reads each field with `get_value()`, so a missing field
-becomes empty instead of raising `KeyError`; and `xml_generation.py` was split so
-`generate_iso19139_from_dict()` can be called with that dict, while `generate_iso19139()`
-still reads a JSON file.
+Changes made to the engine for the API: `map_iso_metadata()` takes a dict already in memory
+and reads each field with `get_value()` (a missing field becomes empty), and
+`xml_generation.py` was split so `generate_iso19139_from_dict()` can be called with that
+dict.
 
 ---
 
@@ -497,20 +526,25 @@ serializers and views by `drf-spectacular`, so it matches the code.
 │   ├── storage.py              atomic store_record()
 │   ├── models.py               PostGIS models
 │   ├── admin.py                read-only admin
-│   ├── mcf.py                  alternative pygeometa mapping
+│   ├── tests.py                API tests (engine faked)
+│   ├── tests_end_to_end.py     real pipeline on every sample
 │   └── metadata_engine/        inference + ISO 19139 generation/validation
 │       ├── inference.py
 │       ├── metadata_extraction.py
+│       ├── raster_extraction.py
 │       ├── vector_extraction.py
 │       ├── pointcloud_extraction.py
+│       ├── histogram.py
 │       ├── iso_mapping.py
 │       ├── xml_generation.py
 │       ├── xml_validation.py
 │       └── schemas/            ISO 19139 / GML / XLink XSDs
-├── samples/                    sample datasets (incl. utm15.las)
+├── catalogue/                  pygeoapi config + Records provider (task 9)
+├── samples/                    sample datasets used by the end-to-end test
 ├── openapi.yaml                generated API description
+├── .env.example                every setting, with comments
 ├── Dockerfile
-├── docker-compose.yml          services: db (PostGIS 16) + web (Django)
+├── docker-compose.yml          services: db (PostGIS 16) + web (Django) + catalogue (pygeoapi)
 ├── requirements.txt
 └── Automated Metadata Inference Platform.pdf   design document
 ```
