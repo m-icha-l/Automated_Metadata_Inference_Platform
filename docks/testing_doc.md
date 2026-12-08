@@ -2,7 +2,7 @@
 
 How the platform is tested, what each test checks, and what testing found.
 
-**Last full run: 8 December 2026. All 118 automated tests pass.**
+**Last full run: 8 December 2026. All 118 automated tests pass: 64 positive, 41 negative, 10 exception and 3 mixed tests ([counts by level](#test-counts)).**
 
 ## Contents
 1. [How to run the tests](#1-how-to-run-the-tests)
@@ -57,7 +57,7 @@ Add `-v 2` to `manage.py test` to list every test by name.
 |---|---|---|---|
 | **Unit / API** | One endpoint in isolation: validation, gap detection, storage, permissions | `api/tests.py` | No. Engine, XML and identifier are replaced with fakes (`ApiTestBase`), so the tests are fast and check only the API logic |
 | **Unit (function level)** | Single functions: engine adapter, time zones, defaults, XML, histograms, identifiers, footprints, serializers, upload and submit edge cases | `api/tests_units.py` | Partly. XML and XSD tests use the real code; view tests use the same fakes as `api/tests.py` |
-| **Engine** | Each extractor reads files correctly | `api/metadata_engine/test_vector.py`, `test_pointcloud.py`, `test_raster.py` | Yes |
+| **Engine** | Each extractor reads files correctly | `api/metadata_engine/test_vector.py`, `test_pointcloud.py`, `test_raster.py`, `test_raster_netcdf.py` | Yes |
 | **End-to-end** | The whole path a user takes: upload → fill gaps → submit → schema-valid XML | `api/tests_end_to_end.py` | Yes. No fakes: real engine, real XML, real XSD validation |
 | **Performance** | Time and memory as files grow | `scripts/benchmark.py` | Yes |
 | **Acceptance** | Each user story works from the user's point of view | Section 9 | Yes, manual |
@@ -66,6 +66,22 @@ Add `-v 2` to `manage.py test` to list every test by name.
 - **Positive:** valid input gives the expected result.
 - **Negative:** invalid input is rejected or handled correctly.
 - **Exception:** an error raised inside the code is handled (for example rolled back, or turned into a clear message).
+- **Mixed:** one test checks both cases, for example "Positive + Negative".
+- **(regression)** after a type means the test was added with a bug fix, so the bug can't come back unnoticed.
+
+### Test counts
+
+| Level | IDs | Positive | Negative | Exception | Mixed | Total |
+|---|---|---|---|---|---|---|
+| Unit / API | U-01…U-22 | 9 | 11 | 1 | 1 | **22** |
+| Unit (function level) | N-01…N-50 | 26 | 19 | 5 | 0 | **50** |
+| Engine: vector and tabular | E-01…E-21 | 14 | 5 | 2 | 0 | **21** |
+| Engine: point cloud | P-01…P-11 | 5 | 3 | 2 | 1 | **11** |
+| Engine: raster and NetCDF | R-01…R-09 | 6 | 3 | 0 | 0 | **9** |
+| End-to-end | T-01…T-05 | 4 | 0 | 0 | 1 | **5** |
+| **All** | | **64** | **41** | **10** | **3** | **118** |
+
+10 of these are marked as regression tests: they were added with a bug fix (section 7). Counted from the tables below; the counts match the number of tests the test runner finds (118).
 
 ---
 
