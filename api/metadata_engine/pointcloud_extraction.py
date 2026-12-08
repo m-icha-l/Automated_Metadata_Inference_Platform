@@ -54,6 +54,10 @@ ASPRS_CLASSES = {
 GEOKEY_PROJECTED_CRS = 3072
 GEOKEY_GEOGRAPHIC_CRS = 2048
 GEOKEY_USER_DEFINED = 32767
+# Record id of a WKT coordinate system record. The LAS standard files it under the user id
+# "LASF_Projection"; libLAS and older PDAL wrote it under "liblas", which laspy reads as
+# an unknown record.
+WKT_RECORD_ID = 2112
 
 
 def is_pointcloud(file_path: str) -> bool:
@@ -66,10 +70,17 @@ def _srs_from_header(header) -> osr.SpatialReference | None:
     records = list(header.vlrs) + list(getattr(header, "evlrs", None) or [])
 
     for vlr in records:
-        if isinstance(vlr, laspy.vlrs.known.WktCoordinateSystemVlr) and vlr.string:
+        if isinstance(vlr, laspy.vlrs.known.WktCoordinateSystemVlr):
+            wkt = vlr.string or ""
+        elif getattr(vlr, "record_id", None) == WKT_RECORD_ID and getattr(vlr, "record_data", None):
+            wkt = bytes(vlr.record_data).decode("utf-8", errors="ignore")  # e.g. user id "liblas"
+        else:
+            continue
+        wkt = wkt.strip("\x00").strip()
+        if wkt:
             srs = osr.SpatialReference()
             try:
-                srs.ImportFromWkt(vlr.string.strip("\x00"))
+                srs.ImportFromWkt(wkt)
                 return srs
             except RuntimeError:
                 pass
@@ -151,17 +162,27 @@ def extract_pointcloud_fields(file_path: str) -> dict:
     """Entry point returning inferred point cloud fields to merge into metadata_extraction."""
     ext = Path(file_path).suffix.lower()
 
-    with laspy.open(file_path) as reader:
-        header = reader.header
-        point_count = int(header.point_count)
-        version = f"{header.version.major}.{header.version.minor}"
+    # A broken file (empty, cut off, or not a LAS/LAZ file at all) fails while reading,
+    # with laspy's own LaspyException or a low-level error from the point data.
+    # They all become a ValueError, which the API turns into a 400 with this message
+    # instead of a 500 crash.
+    try:
+        with laspy.open(file_path) as reader:
+            header = reader.header
+            point_count = int(header.point_count)
+            version = f"{header.version.major}.{header.version.minor}"
 
-        srs = _srs_from_header(header)
-        crs_str = _crs_code(srs) if srs is not None else ""
-        bbox = _wgs84_bbox(srs, header.mins, header.maxs) if srs is not None else []
+            srs = _srs_from_header(header)
+            crs_str = _crs_code(srs) if srs is not None else ""
+            bbox = _wgs84_bbox(srs, header.mins, header.maxs) if srs is not None else []
 
-        z_mean, classes, z_histogram = _point_statistics(
-            reader, point_count, float(header.mins[2]), float(header.maxs[2]))
+            z_mean, classes, z_histogram = _point_statistics(
+                reader, point_count, float(header.mins[2]), float(header.maxs[2]))
+    except (laspy.errors.LaspyException, ValueError, RuntimeError, EOFError, OSError) as e:
+        raise ValueError(
+            f"{Path(file_path).name} could not be read as a LAS/LAZ point cloud. "
+            f"The file may be damaged, incomplete or not a point cloud ({e})."
+        ) from e
 
     class_names = [ASPRS_CLASSES[c] for c in classes if c in ASPRS_CLASSES]
     keywords = ["point cloud", "lidar"] + class_names

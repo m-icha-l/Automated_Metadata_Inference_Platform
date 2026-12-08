@@ -1,7 +1,16 @@
+"""
+Checks the raster extractor on small synthetic GeoTIFFs and on the real raster samples.
+
+Run inside Docker, as tests:    docker compose exec web python manage.py test api.metadata_engine.test_raster
+or as a script (prints values): docker compose exec -e DJANGO_SETTINGS_MODULE=djangoapp.settings web python -m api.metadata_engine.test_raster
+"""
+import contextlib
+import io
 import tempfile
 from pathlib import Path
 
 import numpy as np
+from django.test import SimpleTestCase
 from osgeo import gdal, osr
 
 from api.metadata_engine.inference import infer_metadata
@@ -9,6 +18,8 @@ from api.engine_adapters import engine_to_record
 
 
 gdal.UseExceptions()
+
+SAMPLE_DIR = Path(__file__).resolve().parents[2] / "samples"
 
 
 # ---------------------------------------------------------
@@ -246,12 +257,13 @@ def check_api_record():
 
 
 def check_real_samples():
-    """Test raster extraction using the five selected sample files."""
+    """Test raster extraction using the five selected sample files.
+    Returns (passed, failed) so the test runner can fail when a sample fails."""
 
     print("\nRUNNING REAL RASTER SAMPLE TESTS")
     print("=" * 60)
 
-    sample_dir = Path("samples")
+    sample_dir = SAMPLE_DIR   # not relative to the current directory
 
     sample_files = [
         "cymuds00ag.asc",
@@ -373,6 +385,48 @@ def check_real_samples():
         print("\nAll selected raster samples passed.")
     else:
         print("\nSome selected raster samples failed.")
+
+    return passed, failed
+
+
+# ---------------------------------------------------------
+# The same checks for the test runner (manage.py test)
+# ---------------------------------------------------------
+
+class RasterTests(SimpleTestCase):
+    """Runs each check above as a test. Their printed output is hidden unless a check fails."""
+
+    def run_quietly(self, check):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = check()
+        return result, output.getvalue()
+
+    def test_statistics_nodata_and_histogram(self):
+        """Positive: min/max/mean without the -9999 pixel, 21 edges / 20 counts, 11 values counted."""
+        self.run_quietly(check_statistics)
+
+    def test_crs_and_wgs84_bbox(self):
+        """Positive: EPSG:4326 and the exact bbox."""
+        self.run_quietly(check_crs_and_bbox)
+
+    def test_raster_without_crs(self):
+        """Negative: no CRS, so CRS and bbox are empty (they become gaps)."""
+        self.run_quietly(check_missing_crs)
+
+    def test_nan_nodata_is_left_out_of_statistics(self):
+        """Negative (edge case): NaN nodata pixels are not counted."""
+        self.run_quietly(check_nan_nodata)
+
+    def test_engine_output_converts_to_api_record(self):
+        """Positive: CRS, bbox and histogram survive into the API record."""
+        self.run_quietly(check_api_record)
+
+    def test_real_samples(self):
+        """Positive: the five real raster samples (GeoTIFF, ASCII grid, NetCDF)."""
+        (passed, failed), output = self.run_quietly(check_real_samples)
+        self.assertEqual(failed, 0, output)
+        self.assertEqual(passed, 5)
 
 
 

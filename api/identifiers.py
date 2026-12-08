@@ -1,11 +1,11 @@
 """
 Task 6: persistent identifier and data access URL.
 
-The mechanism (DOI, Handle, URN, ...) is still to be decided with the DIWA team.
-Until then: a random, collision-free identifier, and an access URL built from the
-Allas public-bucket URL scheme (https://a3s.fi/<bucket>/<object>) as a stand-in.
+A random, collision-free identifier (<DIWA_IDENTIFIER_PREFIX><uuid>) and an access URL
+in the Allas public-bucket scheme (https://a3s.fi/<bucket>/<uuid>/<object>), with the
+prefix, bucket URL and object name set in .env.
 
-To switch mechanism later, only this file should need to change.
+A different mechanism (DOI, Handle, URN, ...) would only need this file to change.
 In services.py:  from .identifiers import assign_identifier 
 """
 import uuid

@@ -44,7 +44,7 @@ metadata:
   provider:
     name: DIWA
     url: https://fip-86-50-231-86.kaj.poutavm.fi/
-  contact:                            # TODO: replace with the DIWA team's real contact
+  contact:                            # shown on the catalogue's start page
     name: DIWA 
     position: Metadata catalogue
     country: Finland

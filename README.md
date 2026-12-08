@@ -100,7 +100,7 @@ report, submission, ISO 19139 XML and XSD validation (`api/tests_end_to_end.py`)
 catalogue (OGC API - Records) serves submitted records. The UI and the portal hand-off are
 not in this repo.
 
-Status values: **Implemented**, **Partial** (works, with limits noted), **Placeholder**,
+Status values: **Implemented**, **Partial** (works, with limits noted),
 **Not in this repo yet**, **Not started**.
 
 ### General plan
@@ -128,7 +128,7 @@ the docstrings in `services.py` are the contract.
 | 3 Form | none (UI) | Not in this repo yet | Build against `openapi.yaml`; ask the API for gaps rather than keeping a separate required-field list. |
 | 4 QAQC screen | none (UI) | Not in this repo yet | Map, dates + timezone, value histogram (`statistics.histogram`). Send `qaqc_confirmed: true` on submit. |
 | 5 Schema validation | `to_xml(record)`, `validate_xml(xml)` | Implemented | ISO 19139 XML (pygeometa) and XSD validation. Schematron / INSPIRE checks not added. |
-| 6 Identifier and URL | `assign_identifier(record)` | Placeholder | `diwa:<uuid>` and an Allas-style URL, configurable in `.env`. Final scheme to be chosen with DIWA; only `identifiers.py` needs to change. |
+| 6 Identifier and URL | `assign_identifier(record)` | Implemented | `<prefix><uuid>` and an Allas URL, both set in `.env`. A different scheme (e.g. DOI) would only change `identifiers.py`. |
 | 7 API | views, serializers, OpenAPI | Implemented | |
 | 8 Storage | `store_record(...)`, models | Implemented | PostgreSQL/PostGIS, one transaction. Editing a published record (version 2+) is not implemented. |
 | 9 Catalogue | pygeoapi + `catalogue/diwa_records.py` | Implemented | Reads the `catalogue_record` database view. |
@@ -180,13 +180,13 @@ These are the facts a reader of the code would otherwise have to discover.
 - `/submit/` rejects `qaqc_confirmed: false` (400).
 - A successful submit becomes `APPROVED` immediately and appears in the public catalogue; there is no review step.
 - The ISO XML endpoint and the catalogue are public; the record list and detail endpoints need login.
-- The identifier is `<DIWA_IDENTIFIER_PREFIX><uuid>` and the access URL `<DIWA_DATA_BASE_URL>/<uuid>/<DIWA_DATA_OBJECT_NAME>`, by default `diwa:` and a placeholder Allas bucket. Nothing stores the data file there; the portal has to.
+- The identifier is `<DIWA_IDENTIFIER_PREFIX><uuid>` and the access URL `<DIWA_DATA_BASE_URL>/<uuid>/<DIWA_DATA_OBJECT_NAME>`, all three set in `.env`. Nothing stores the data file there; the portal has to.
 - A published record cannot be edited yet (no version 2).
 - Bounding boxes that cross the antimeridian are stored without a footprint polygon.
 
 **Deployment**
 - `docker-compose.yml` runs Django's development server with `DJANGO_DEBUG=true`. For a server set `DJANGO_DEBUG=false`, `SECRET_KEY` and `ALLOWED_HOSTS`, and run behind a production web server.
-- Login is a stand-in: Django's built-in session login (and HTTP basic auth for scripts).
+- Login uses Django's built-in session login (and HTTP basic auth for scripts).
 
 ---
 
@@ -522,7 +522,7 @@ serializers and views by `drf-spectacular`, so it matches the code.
 │   ├── services.py             gap detection + check_record() gate
 │   ├── engine_adapters.py      glue: engine <-> API record format
 │   ├── serializers.py          record format / API contract
-│   ├── identifiers.py          identifier + access URL (placeholder scheme)
+│   ├── identifiers.py          identifier + access URL
 │   ├── storage.py              atomic store_record()
 │   ├── models.py               PostGIS models
 │   ├── admin.py                read-only admin

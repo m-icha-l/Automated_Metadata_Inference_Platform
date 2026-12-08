@@ -197,8 +197,8 @@ MAILERS = {
 
 # DIWA settings (tasks 3, 5, 6). All can be set in .env; see .env.example.
 
-# Task 6: persistent identifier and access URL (api/identifiers.py). The scheme is still
-# to be agreed with DIWA, so these are stand-ins: diwa:<uuid> and an Allas URL.
+# Task 6: persistent identifier and access URL (api/identifiers.py): <prefix><uuid> and
+# <bucket URL>/<uuid>/<object name>. Set the real Allas bucket URL in .env when deploying.
 DIWA_IDENTIFIER_PREFIX = os.environ.get("DIWA_IDENTIFIER_PREFIX", "diwa:")
 DIWA_DATA_BASE_URL = os.environ.get("DIWA_DATA_BASE_URL", "https://a3s.fi/CHANGE-ME-bucket")
 DIWA_DATA_OBJECT_NAME = os.environ.get("DIWA_DATA_OBJECT_NAME", "data.zip")

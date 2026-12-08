@@ -69,22 +69,44 @@ def extract_raster_fields(file_path):
         dataset = None
 
 
-def extract_crs(dataset):
-    """Return the dataset CRS as an authority code or WKT."""
+def _source_ref(dataset):
+    """The dataset's CRS, or None.
+
+    Older NetCDF files (COARDS convention) have no projection definition, only
+    lon/lat axes whose units are degrees_east / degrees_north. Those grids are in
+    WGS84 degrees, so they are treated as EPSG:4326. Without such axes nothing is
+    guessed."""
     projection = dataset.GetProjection()
-
-    if not projection:
-        return ""
-
     spatial_ref = osr.SpatialReference()
 
-    if spatial_ref.ImportFromWkt(projection) != 0:
-        return ""
+    if projection:
+        try:
+            if spatial_ref.ImportFromWkt(projection) != 0:
+                return None
+        except RuntimeError:
+            return None
+    else:
+        metadata = dataset.GetMetadata() or {}
+        lon_units = (metadata.get("lon#units") or metadata.get("longitude#units") or "").lower()
+        lat_units = (metadata.get("lat#units") or metadata.get("latitude#units") or "").lower()
+        if not (lon_units.startswith("degree") and lat_units.startswith("degree")):
+            return None
+        spatial_ref.ImportFromEPSG(4326)
 
     if hasattr(spatial_ref, "SetAxisMappingStrategy"):
         spatial_ref.SetAxisMappingStrategy(
             osr.OAMS_TRADITIONAL_GIS_ORDER
         )
+
+    return spatial_ref
+
+
+def extract_crs(dataset):
+    """Return the dataset CRS as an authority code or WKT."""
+    spatial_ref = _source_ref(dataset)
+
+    if spatial_ref is None:
+        return ""
 
     authority = spatial_ref.GetAuthorityCode(None)
     authority_name = spatial_ref.GetAuthorityName(None)
@@ -92,29 +114,21 @@ def extract_crs(dataset):
     if authority and authority_name:
         return f"{authority_name}:{authority}"
 
-    return projection
+    return dataset.GetProjection() or spatial_ref.ExportToWkt()
 
 
 def extract_bbox(dataset):
     """Return [west, south, east, north] in WGS84 coordinates."""
-    projection = dataset.GetProjection()
+    source_ref = _source_ref(dataset)
 
-    if not projection:
-        return []
-
-    source_ref = osr.SpatialReference()
-
-    if source_ref.ImportFromWkt(projection) != 0:
+    if source_ref is None:
         return []
 
     target_ref = osr.SpatialReference()
     if target_ref.ImportFromEPSG(4326) != 0:
         return []
 
-    if hasattr(source_ref, "SetAxisMappingStrategy"):
-        source_ref.SetAxisMappingStrategy(
-            osr.OAMS_TRADITIONAL_GIS_ORDER
-        )
+    if hasattr(target_ref, "SetAxisMappingStrategy"):
         target_ref.SetAxisMappingStrategy(
             osr.OAMS_TRADITIONAL_GIS_ORDER
         )
@@ -218,6 +232,21 @@ def _valid_values(array, nodata):
     return array[valid_mask].astype(np.float64, copy=False)
 
 
+def _scaled(values, band):
+    """Stored values -> real values: value * scale + offset.
+
+    NetCDF and HDF files often store values as integers with a scale_factor /
+    add_offset (e.g. temperature x 100). NoData is removed before this, while the
+    values are still in stored units, so it still matches."""
+    scale = band.GetScale() or 1.0
+    offset = band.GetOffset() or 0.0
+
+    if scale == 1.0 and offset == 0.0:
+        return values
+
+    return values * scale + offset
+
+
 def extract_band_statistics(dataset):
     """Calculate NoData-safe statistics and histograms in chunks."""
     bands = []
@@ -236,7 +265,7 @@ def extract_band_statistics(dataset):
 
         # First pass: calculate min, max and mean.
         for array in _iter_band_chunks(band, width, height):
-            values = _valid_values(array, nodata)
+            values = _scaled(_valid_values(array, nodata), band)
 
             if values.size == 0:
                 continue
@@ -282,7 +311,7 @@ def extract_band_statistics(dataset):
             counts = np.zeros(HISTOGRAM_BINS, dtype=np.int64)
 
             for array in _iter_band_chunks(band, width, height):
-                values = _valid_values(array, nodata)
+                values = _scaled(_valid_values(array, nodata), band)
 
                 if values.size:
                     chunk_counts, _ = np.histogram(

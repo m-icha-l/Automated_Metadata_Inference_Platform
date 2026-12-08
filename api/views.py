@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from typing import cast
 
 from django.conf import settings
 from django.http import HttpResponse
@@ -47,7 +48,18 @@ def _mark_provenance(record: dict, default: str) -> dict:
 
 
 class InferMetadataView(APIView):
-    """POST /api/v1/infer/ : upload a file, get a draft record and gap report."""
+    """POST /api/v1/infer/ : upload a file, get a draft record and gap report.
+
+    Flow:
+      1. check login (permission_classes), file size and file extension
+      2. save the upload to a temporary folder (deleted when done)
+      3. services.infer -> engine_adapters.infer -> metadata_engine.inference.infer_metadata
+           metadata_extraction picks the extractor: point cloud / vector / raster
+           detect_gaps marks every field {"value": ..., "status": "inferred"|"missing"}
+         engine_adapters.engine_to_record turns that into our record format
+      4. tag the found fields as 'inferred' (provenance)
+      5. return the draft record + the list of required fields still missing
+    """
     permission_classes = [IsAuthenticated]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser]
 
@@ -63,9 +75,11 @@ class InferMetadataView(APIView):
                    413: ErrorSerializer},
     )
     def post(self, request):
+        # 1) checks: a file was sent, it is not too large, and its type is supported
         serializer = InferInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        upload = serializer.validated_data["file"]
+        data = cast(dict, serializer.validated_data)  # a dict once is_valid() has passed
+        upload = data["file"]
 
         if upload.size > settings.MAX_UPLOAD_MB * 1024 * 1024:
             return Response({"error": f"File too large (limit {settings.MAX_UPLOAD_MB} MB)."},
@@ -75,7 +89,10 @@ class InferMetadataView(APIView):
             return Response({"error": f"Unsupported file type '{ext}'."},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        # 2) GDAL and laspy need a real file on disk. The temporary folder and the file
+        #    are deleted when this block ends: the API does not keep uploaded data.
         with tempfile.TemporaryDirectory() as tmpdir:
+            # safe file name: no paths or odd characters from the user's file name
             raw_name = Path(upload.name).name
             safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name) if raw_name else ""
             if not safe_name or safe_name.startswith(".") or not safe_name.lower().endswith(ext):
@@ -84,12 +101,17 @@ class InferMetadataView(APIView):
             with open(path, "wb") as fh:
                 for chunk in upload.chunks():
                     fh.write(chunk)
+            # 3) run the metadata engine (engine_adapters.infer). A file the engine
+            #    cannot read becomes a 400 with the reason, not a crash.
             try:
                 draft = services.infer(path, ext)
             except services.UnreadableFile as e:
                 return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+        # 4) every value found so far came from the file: tag it 'inferred'
         draft = _mark_provenance(draft, "inferred")
+        # 5) draft + gap report: find_gaps lists the REQUIRED_FIELDS that are still empty,
+        #    i.e. what the user must fill in on the form
         return Response({
             "message": "Metadata inferred successfully",
             "draft_record": draft,
@@ -109,7 +131,8 @@ class ValidateMetadataView(APIView):
     def post(self, request):
         serializer = ValidateInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        result = services.check_record(dict(serializer.validated_data["record"]))
+        data = cast(dict, serializer.validated_data)
+        result = services.check_record(dict(data["record"]))
         return Response({
             "is_valid": result.is_valid,
             "gap_report": _gap_report(result.gaps),
@@ -118,7 +141,15 @@ class ValidateMetadataView(APIView):
 
 
 class SubmitMetadataView(APIView):
-    """POST /api/v1/submit/ : same gate as /validate/, then identifier + storage."""
+    """POST /api/v1/submit/ : same gate as /validate/, then identifier + storage.
+
+    Flow:
+      1. SubmitInputSerializer: field types, ISO code lists, qaqc_confirmed must be true
+      2. tag fields without a tag as 'user' (provenance)
+      3. services.check_record: gaps -> to_xml -> validate_xml (the same check /validate/ uses)
+      4. identifiers.assign_identifier, then check_record again (the XML now has the identifier)
+      5. storage.store_record: ONE transaction: record + version 1 + provenance + QAQC confirmation
+    """
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
@@ -127,13 +158,20 @@ class SubmitMetadataView(APIView):
                    501: ErrorSerializer},
     )
     def post(self, request):
+        # 1) input checks: field types, ISO code lists (roles, data types...), histogram
+        #    shape, and qaqc_confirmed must be true. Anything wrong -> 400 with the field.
         serializer = SubmitInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        record = _mark_provenance(dict(serializer.validated_data["record"]), "user")
+        # 2) fields the UI already tagged keep their tag ('inferred' from /infer/);
+        #    the rest were typed by the user, so they become 'user'
+        data = cast(dict, serializer.validated_data)
+        record = _mark_provenance(dict(data["record"]), "user")
         record.pop("distribution", None)  # server-assigned only
 
-        # 1) the gate: gaps + schema. Cannot be skipped by API clients.
+        # 3) the gate: gaps + schema. Cannot be skipped by API clients.
+        #    check_record = find_gaps -> to_xml -> validate_xml (XSD). Failure -> 422,
+        #    nothing is stored.
         result = services.check_record(record)
         if not result.is_valid:
             return Response({
@@ -142,7 +180,8 @@ class SubmitMetadataView(APIView):
                 "schema_errors": result.schema_errors,
             }, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
-        # 2) identifier goes into the distribution info, so re-check the XML with it
+        # 4) identifier + data link (identifiers.py, values from .env). They go into the
+        #    XML's distribution info, so re-check the XML with them in it.
         record["distribution"] = services.assign_identifier(record)
         result = services.check_record(record)
         if not result.is_valid:
@@ -151,10 +190,12 @@ class SubmitMetadataView(APIView):
             return Response({"error": "Internal error while finalising the record."},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        # 3) store_record (task 8) does version + provenance + QAQC + audit atomically
+        # 5) store_record (task 8) does version + provenance + QAQC + audit atomically:
+        #    one database transaction, so a failure leaves no half-stored record.
+        #    request.user is saved as who created and who confirmed it.
         stored = services.store_record(
-            record, result.xml, request.user,
-            serializer.validated_data["qaqc_confirmed"],
+            record, cast(str, result.xml), request.user,  # set: the check passed
+            data["qaqc_confirmed"],
         )
         return Response({
             "message": "Metadata successfully submitted and stored.",
@@ -171,7 +212,7 @@ class RecordPagination(PageNumberPagination):
     max_page_size = 200
 
 
-# OPEN QUESTION: should published records be readable without login?
+# The record list and detail need login; the XML (RecordXmlView) and the catalogue are public.
 class RecordListView(generics.ListAPIView):
     """GET /api/v1/records/ : approved records only, paginated."""
     permission_classes = [IsAuthenticated]

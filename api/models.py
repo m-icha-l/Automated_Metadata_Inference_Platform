@@ -21,7 +21,7 @@ class MetadataRecord(models.Model):
  
     class Status(models.TextChoices):
         APPROVED = "APPROVED"
-        # add e.g. PENDING_REVIEW if records should be reviewed before publishing
+        # Submitted records are published at once; the catalogue and XML serve APPROVED only.
  
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     status = models.CharField(max_length=20, choices=Status.choices,

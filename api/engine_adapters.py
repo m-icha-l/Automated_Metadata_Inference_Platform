@@ -69,7 +69,6 @@ def engine_to_record(raw: dict) -> dict:
     if keywords:
         record["keywords"] = [{"keyword": str(k)} for k in keywords]
 
-    # ASSUMPTION TO CONFIRM: bbox is [west, south, east, north] in WGS84 degrees.
     temporal = _value(raw, "temporal_extent")
     if isinstance(temporal, dict) and temporal.get("start") and temporal.get("end"):
         record["temporal_extent"] = {
@@ -99,14 +98,34 @@ def engine_to_record(raw: dict) -> dict:
 
 
 def infer(path: str, ext: str) -> dict:
-    """TASK 1: run the engine's inference and convert the result to our record format."""
+    """TASK 1: run the engine's inference and convert the result to our record format.
+
+    services.infer is this function (re-exported). Steps:
+      infer_metadata(path)  -> metadata_extraction.extract_metadata picks the extractor
+                               (pointcloud_extraction / vector_extraction / raster_extraction),
+                               then detect_gaps: {field: {"value", "status": inferred|missing}}
+      engine_to_record(raw) -> our record, with only the fields that were found
+    """
+    import zipfile
+
     from .services import UnreadableFile            # imported late to avoid a circular import
     from .metadata_engine.inference import infer_metadata
+    try:
+        from xlrd import XLRDError
+    except ImportError:                             # xlrd missing: .xls can't be read anyway
+        XLRDError = ValueError
 
     try:
         raw = infer_metadata(path)
-    except (ValueError, RuntimeError) as e:         # engine: unsupported format; GDAL: unreadable file
+    except (ValueError, RuntimeError) as e:
         raise UnreadableFile(str(e))
+    except (zipfile.BadZipFile, XLRDError) as e:
+        # A damaged or renamed archive or spreadsheet (a .xlsx file is a zip inside).
+        # These used to be uncaught, so /infer/ returned 500 instead of 400.
+        raise UnreadableFile(
+            f"{Path(path).name} could not be opened. The file may be damaged, incomplete "
+            f"or not the format its ending says ({e})."
+        )
     return engine_to_record(raw)
 
 
@@ -119,12 +138,15 @@ def _with_timezone(value, tz_name: str) -> str:
 
     if isinstance(value, str):
         value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    tz_name = (tz_name or "").strip()   # typed in a form: " Europe/Helsinki " still counts
     if tz_name:
         try:
             zone = ZoneInfo(tz_name)
             value = value.replace(tzinfo=zone) if value.tzinfo is None else value.astimezone(zone)
-        except ZoneInfoNotFoundError:
-            pass  # not an IANA name: keep the value as given
+        except (ZoneInfoNotFoundError, ValueError):
+            # Not an IANA name. ValueError is what zoneinfo raises for path-like input
+            # such as "/etc/x" or "../x"; without catching it, that crashed the XML step.
+            pass  # keep the value as given
     return value.isoformat()
 
 

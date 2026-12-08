@@ -8,6 +8,7 @@ both the ones the engine inferred and the ones the "user" typed.
 
 Run inside Docker:  docker compose exec web python manage.py test api.tests_end_to_end
 """
+import tempfile
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
@@ -16,10 +17,13 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from api.engine_adapters import validate_xml
+from api.metadata_engine import test_vector
+from api.metadata_engine.inference import infer_metadata
 from api.models import MetadataRecord, QAQCConfirmation
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
-EXTENSIONS = {".tif", ".tiff", ".asc", ".nc", ".hdf", ".hdf5", ".las", ".laz", ".csv", ".geojson"}
+EXTENSIONS = {".tif", ".tiff", ".asc", ".nc", ".hdf", ".hdf5", ".las", ".laz", ".csv", ".geojson",
+              ".xls", ".xlsx", ".zip"}
 # Larger files (e.g. the 177 MB NEON point cloud, which is not in git) are skipped
 # to keep the test fast; the engine's own tests cover them.
 MAX_SAMPLE_BYTES = 50 * 1024 * 1024
@@ -44,6 +48,24 @@ def sample_files():
                   if p.suffix.lower() in EXTENSIONS and p.stat().st_size <= MAX_SAMPLE_BYTES)
 
 
+def make_generated_files(folder: Path) -> list:
+    """File types with no real sample in samples/, made here so each is still tested:
+    HDF4 and HDF5 from the Lisbon GeoTIFF (a netCDF-4 file is HDF5 inside),
+    and the KML / .json / .txt files from test_vector."""
+    from osgeo import gdal
+    gdal.UseExceptions()
+    tif = str(SAMPLES / "LisbonElevation.tif")
+    gdal.Translate(str(folder / "lisbon_elevation.hdf"), tif, format="HDF4Image")
+    gdal.Translate(str(folder / "lisbon_elevation.hdf5"), tif, format="netCDF",
+                   creationOptions=["FORMAT=NC4"])
+    for name, text in (("sites.kml", test_vector.KML_TEXT),
+                       ("sites.json", test_vector.GEOJSON_TEXT),
+                       ("sites.txt", test_vector.TXT_TEXT)):
+        (folder / name).write_text(text, encoding="utf-8")
+    return [folder / name for name in ("lisbon_elevation.hdf", "lisbon_elevation.hdf5",
+                                       "sites.kml", "sites.json", "sites.txt")]
+
+
 def fill_gaps(draft: dict, gaps: list) -> dict:
     """Puts USER_VALUES into exactly the fields named in the gap report."""
     record = dict(draft)
@@ -65,13 +87,35 @@ class EndToEndTests(TestCase):
 
     def test_samples_folder_has_every_file_type(self):
         found = {p.suffix.lower() for p in sample_files()}
-        for ext in (".tif", ".asc", ".nc", ".las", ".csv", ".geojson"):
+        for ext in (".tif", ".asc", ".nc", ".las", ".csv", ".geojson", ".xls", ".zip"):
             self.assertIn(ext, found, f"no {ext} sample in samples/")
 
     def test_every_sample_from_upload_to_valid_xml(self):
         for path in sample_files():
             with self.subTest(sample=path.name):
                 self.run_pipeline(path)
+
+    def test_generated_files_from_upload_to_valid_xml(self):
+        """HDF4, HDF5, KML, GeoJSON as .json and .txt: the same steps as the samples."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in make_generated_files(Path(tmp)):
+                with self.subTest(file=path.name):
+                    self.run_pipeline(path)
+
+    def test_hdf_files_are_read_like_the_geotiff(self):
+        # Same elevation values as LisbonElevation.tif. GDAL's HDF4 reader keeps the
+        # coordinate system; its HDF5 reader doesn't, so the user enters it on the form.
+        with tempfile.TemporaryDirectory() as tmp:
+            hdf4, hdf5 = make_generated_files(Path(tmp))[:2]
+            for path, file_format, crs in ((hdf4, "HDF4Image", "EPSG:4326"),
+                                           (hdf5, "HDF5Image", None)):
+                with self.subTest(file=path.name):
+                    raw = infer_metadata(str(path))
+                    self.assertEqual(raw["format"]["value"], file_format)
+                    self.assertEqual(raw["crs"]["value"] or None, crs)
+                    stats = raw["band_statistics"]["value"][0]
+                    self.assertAlmostEqual(stats["min"], -6.8294, places=3)
+                    self.assertAlmostEqual(stats["max"], 217.9408, places=3)
 
     def run_pipeline(self, path: Path):
         # 1) infer: the real engine reads the uploaded file
@@ -121,9 +165,23 @@ class EndToEndTests(TestCase):
         self.assertEqual(missing, [], f"fields missing from the XML of {path.name}")
 
     def test_unreadable_files_get_a_clear_error(self):
-        """Photos and Datastream files are not supported: /infer/ must say why, not crash."""
+        """Photos, Datastream files and damaged point clouds: /infer/ must say why, not crash."""
         datastream = SAMPLES / "SampleData" / "SampleData" / "Datastream_set"
-        cases = {"field_photo.jpg": b"\xff\xd8\xff\xe0" + b"0" * 100}
+        las = (SAMPLES / "utm15.las").read_bytes()
+        cases = {
+            "field_photo.jpg": b"\xff\xd8\xff\xe0" + b"0" * 100,
+            # Point clouds used to crash with a 500 (laspy's own exception was not caught).
+            "cut_off_header.las": las[:100],
+            "not_a_point_cloud.laz": b"this is not a point cloud" * 10,
+            # Damaged archives and spreadsheets used to crash with a 500 (BadZipFile /
+            # XLRDError were not caught). A .xlsx file is a zip inside.
+            "damaged.zip": b"PK not really a zip" * 10,
+            "damaged.xlsx": b"PK not really a spreadsheet" * 10,
+            "damaged.xls": b"not an old Excel file" * 10,
+        }
+        # A real text file without coordinates: a NASA SMAP processing log.
+        smap_log = SAMPLES / "SPL4SM_Vv6030.ldas_obslog.20220731_0000z.txt"
+        cases[smap_log.name] = smap_log.read_bytes()
         for path in sorted(datastream.glob("*.xlsx")) + sorted(datastream.glob("*.zip")):
             cases[path.name] = path.read_bytes()
         for name, data in cases.items():

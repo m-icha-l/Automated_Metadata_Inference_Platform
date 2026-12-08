@@ -1,4 +1,5 @@
 import csv
+import itertools
 import math
 import re
 import zipfile
@@ -9,9 +10,9 @@ import numpy as np
 from osgeo import gdal, ogr, osr
 
 try:
-    from .histogram import compute_histogram
+    from .histogram import as_dict, histogram_edges
 except ImportError:
-    from histogram import compute_histogram
+    from histogram import as_dict, histogram_edges
 
 gdal.UseExceptions()
 
@@ -27,6 +28,59 @@ LAT_CANDIDATES = {
     "lat_dd", "decimal_latitude", "decimallatitude",
 }
 ID_CANDIDATES = {"id", "fid", "objectid", "gid", "oid", "uid"}
+# How many rows at the top of a table are searched for the column names.
+HEADER_SEARCH_ROWS = 20
+
+
+def _coordinate_column(headers, candidates) -> str | None:
+    """The header of the longitude or latitude column, or None.
+    An exact name ("lat", "Longitude") wins. Otherwise a name followed by units or notes
+    in brackets also counts, as research spreadsheets often write them:
+    "Latitude (decimal degrees N)", "lon [deg]"."""
+    lower_map = {h.lower(): h for h in headers}
+    exact = next((lower_map[c] for c in candidates if c in lower_map), None)
+    if exact:
+        return exact
+    for h in headers:
+        name = re.split(r"[(\[]", h, maxsplit=1)[0].strip().lower()
+        if name in candidates:
+            return h
+    return None
+
+
+def _header_row_index(top_rows) -> int:
+    """Which of the top rows holds the column names: the first that names both a
+    longitude and a latitude column. Spreadsheets often have a title or notes above
+    the table. Returns 0 (the first row, as before) if no row does."""
+    for i, row in enumerate(top_rows):
+        names = [str(v).strip() for v in row if v is not None and str(v).strip()]
+        if _coordinate_column(names, LON_CANDIDATES) and _coordinate_column(names, LAT_CANDIDATES):
+            return i
+    return 0
+
+
+def _is_blank(row) -> bool:
+    return all(v is None or str(v).strip() == "" for v in row)
+
+
+_DECIMAL_COMMA = re.compile(r"\s*[-+]?\d+,\d+\s*")
+
+
+def _decimal_point(value: str) -> str:
+    """ "64,8" -> "64.8". Anything else (text, dates, "1,2,3") is returned unchanged."""
+    if "," in value and _DECIMAL_COMMA.fullmatch(value):
+        return value.replace(",", ".")
+    return value
+
+
+# Fields GDAL's KML reader adds to every KML layer. They say how a map viewer draws
+# the placemark (tessellate, extrude, visibility: -1 means "not set"), not anything about
+# the data, so they are not keywords or statistics. The time fields (timestamp, begin,
+# end) are still used for the time period.
+KML_STANDARD_FIELDS = {
+    "id", "name", "description", "snippet", "timestamp", "begin", "end",
+    "altitudemode", "tessellate", "extrude", "visibility", "draworder", "icon",
+}
 
 
 def _is_id_column(col_name: str) -> bool:
@@ -61,12 +115,19 @@ def _crs_code(srs: osr.SpatialReference | None) -> str:
     if srs is None:
         return ""
     srs_clone = srs.Clone()
-    srs_clone.AutoIdentifyEPSG()
+    try:
+        srs_clone.AutoIdentifyEPSG()
+    except RuntimeError:
+        # A custom projection with no EPSG code (e.g. NSIDC's polar stereographic with
+        # its own central meridian): GDAL raises "Unsupported SRS" instead of returning.
+        pass
     auth_name = srs_clone.GetAuthorityName(None)
     auth_code = srs_clone.GetAuthorityCode(None)
     if auth_name and auth_code:
         return f"{auth_name}:{auth_code}"
-    return srs_clone.GetName() or ""
+    # No code: the full WKT definition, like raster_extraction.extract_crs. A name alone
+    # ("Stereographic_North_Pole") would not say which projection it is.
+    return srs.ExportToWkt() or ""
 
 
 def _parse_iso_datetime(raw_val) -> datetime | None:
@@ -122,43 +183,114 @@ def _mine_filename_metadata(file_path: str) -> tuple[str, dict]:
     return clean_title, temporal
 
 
-def _compute_numeric_stats(columns: dict[str, list]) -> list[dict]:
-    """Computes min, max, mean, and nodata counts for numeric attribute columns."""
-    stats = []
-    for idx, (col_name, raw_values) in enumerate(columns.items(), start=1):
-        valid = []
-        nodata_count = 0
-        detected_sentinel = None
+class _NumericColumn:
+    """Statistics for one numeric attribute column, computed while streaming.
 
-        for val in raw_values:
-            if val is None or (isinstance(val, str) and val.strip() == ""):
-                nodata_count += 1
-                continue
-            try:
-                num = float(val)
-            except (ValueError, TypeError):
-                continue
+    Large files are read twice instead of being held in memory (the same approach as
+    the raster and point cloud extractors): pass 1 calls add() for min, max, mean and
+    nodata; pass 2 calls add_to_histogram() once the value range is known.
+    Memory use therefore stays the same whatever the number of rows."""
 
-            if math.isnan(num) or math.isinf(num):
-                nodata_count += 1
-            elif num in SENTINEL_NODATA:
-                nodata_count += 1
-                detected_sentinel = num
-            else:
-                valid.append(num)
+    _FLUSH_EVERY = 65_536   # histogram values are binned in batches, not one by one
 
-        if valid:
-            arr = np.array(valid, dtype=float)
-            stats.append({
-                "band": idx,
-                "field": col_name,
-                "min": float(np.min(arr)),
-                "max": float(np.max(arr)),
-                "mean": float(np.mean(arr)),
-                "nodata": detected_sentinel if detected_sentinel is not None else float(nodata_count),
-                "histogram": compute_histogram(arr),
-            })
-    return stats
+    def __init__(self, name: str):
+        self.name = name
+        self.minimum = None
+        self.maximum = None
+        self.total = 0.0
+        self.count = 0
+        self.nodata_count = 0
+        self.sentinel = None
+        self._edges = None
+        self._counts = None
+        self._buffer: list[float] = []
+
+    @staticmethod
+    def _parse(val):
+        """("valid", number), ("nodata", sentinel or None), or None for non-numeric text."""
+        if val is None or (isinstance(val, str) and val.strip() == ""):
+            return "nodata", None
+        try:
+            num = float(val)
+        except (ValueError, TypeError):
+            return None
+        if math.isnan(num) or math.isinf(num):
+            return "nodata", None
+        if num in SENTINEL_NODATA:
+            return "nodata", num
+        return "valid", num
+
+    def add(self, val) -> None:
+        parsed = self._parse(val)
+        if parsed is None:
+            return
+        kind, num = parsed
+        if kind == "nodata":
+            self.nodata_count += 1
+            if num is not None:
+                self.sentinel = num
+            return
+        if self.count == 0:
+            self.minimum = self.maximum = num
+        elif num < self.minimum:
+            self.minimum = num
+        elif num > self.maximum:
+            self.maximum = num
+        self.total += num
+        self.count += 1
+
+    def start_histogram(self) -> bool:
+        """Sets up the bins after pass 1. False if the column had no valid values."""
+        if not self.count:
+            return False
+        self._edges = histogram_edges(self.minimum, self.maximum)
+        self._counts = np.zeros(len(self._edges) - 1, dtype=np.int64)
+        return True
+
+    def add_to_histogram(self, val) -> None:
+        parsed = self._parse(val)
+        if parsed is not None and parsed[0] == "valid":
+            self._buffer.append(parsed[1])
+            if len(self._buffer) >= self._FLUSH_EVERY:
+                self._flush()
+
+    def _flush(self) -> None:
+        if self._buffer:
+            counts, _ = np.histogram(np.asarray(self._buffer, dtype=np.float64), bins=self._edges)
+            self._counts += counts
+            self._buffer.clear()
+
+    def result(self, band: int) -> dict:
+        self._flush()
+        return {
+            "band": band,
+            "field": self.name,
+            "min": float(self.minimum),
+            "max": float(self.maximum),
+            "mean": self.total / self.count,
+            "nodata": self.sentinel if self.sentinel is not None else float(self.nodata_count),
+            "histogram": as_dict(self._edges, self._counts),
+        }
+
+
+def _numeric_statistics(columns: list[_NumericColumn], rows_again) -> list[dict]:
+    """Second pass: histograms for the columns that had valid values.
+    rows_again(names) must yield, for each row, a dict {column name: raw value}
+    (only the named columns are needed).
+    Band numbers follow the column order, as before (columns without values are skipped)."""
+    active = [c for c in columns if c.start_histogram()]
+    if active:
+        for row in rows_again([c.name for c in active]):
+            for col in active:
+                col.add_to_histogram(row.get(col.name))
+    return [col.result(band) for band, col in enumerate(columns, start=1) if col.count]
+
+
+def _earliest_latest(current: tuple, dt: datetime) -> tuple:
+    """Running (earliest, latest) timestamps, so they need not all be kept in memory."""
+    earliest, latest = current
+    return (dt if earliest is None or dt < earliest else earliest,
+            dt if latest is None or dt > latest else latest)
 
 
 def _resolve_gdal_vector_target(file_path: str) -> str:
@@ -170,10 +302,31 @@ def _resolve_gdal_vector_target(file_path: str) -> str:
     with zipfile.ZipFile(path, "r") as zf:
         members = [m for m in zf.namelist() if not m.endswith("/") and "__MACOSX" not in m]
 
+    lower_members = {m.lower() for m in members}
     for ext in (".shp", ".geojson", ".json", ".kml"):
         matches = [m for m in members if m.lower().endswith(ext)]
-        if matches:
-            return f"/vsizip/{path.resolve()}/{matches[0]}"
+        if not matches:
+            continue
+        # One dataset per upload: only the first used to be read, without a word.
+        if len(matches) > 1:
+            names = ", ".join(Path(m).name for m in matches[:5])
+            raise ValueError(
+                f"The zip contains {len(matches)} {ext} datasets ({names}). "
+                "Upload one dataset per zip file."
+            )
+        if ext == ".shp":
+            # A shapefile is several files. Without .shx or .dbf GDAL fails with a
+            # technical message ("Set SHAPE_RESTORE_SHX config option ..."), so say plainly
+            # what is missing. A missing .prj is fine: the coordinate system is then a gap.
+            stem = matches[0][:-4]
+            missing = [part for part in (".shx", ".dbf") if (stem + part).lower() not in lower_members]
+            if missing:
+                raise ValueError(
+                    f"The shapefile {Path(stem).name}.shp is missing its {' and '.join(missing)} "
+                    "file. A shapefile needs the .shp, .shx and .dbf files (and .prj for the "
+                    "coordinate system) zipped together."
+                )
+        return f"/vsizip/{path.resolve()}/{matches[0]}"
 
     raise ValueError("ZIP archive does not contain a supported vector dataset (.shp, .geojson, .json, .kml).")
 
@@ -238,23 +391,32 @@ def _extract_gis_vector(file_path: str) -> dict:
             fname = fdefn.GetName()
             ftype = fdefn.GetType()
             lower_name = fname.lower()
-            all_field_names.append(fname)
+            kml_standard = dataset_format == "KML" and lower_name in KML_STANDARD_FIELDS
+            if not kml_standard:
+                all_field_names.append(fname)
 
             if ftype in (ogr.OFTDate, ogr.OFTDateTime) or lower_name in DATE_CANDIDATES:
                 date_fields.append(fname)
             elif (
                 ftype in (ogr.OFTInteger, ogr.OFTInteger64, ogr.OFTReal)
+                and not kml_standard
                 and not _is_id_column(fname)
                 and lower_name not in LON_CANDIDATES
                 and lower_name not in LAT_CANDIDATES
             ):
                 numeric_fields.append(fname)
 
-        numeric_columns = {name: [] for name in numeric_fields}
-        timestamps = []
-        lons, lats = [], []
+        # Streamed: features are read one at a time and only running totals are kept
+        # (bbox, timestamp range, column statistics), so large files fit in memory.
+        numeric_columns = [_NumericColumn(name) for name in numeric_fields]
+        time_range = (None, None)
+        bbox_acc = None   # [west, south, east, north]
         geomtype = _normalize_geom_type(layer.GetGeomType())
 
+        def numeric_value(feature, fname):
+            return feature.GetField(fname) if feature.IsFieldSetAndNotNull(fname) else None
+
+        # Pass 1: geometry, dates and min/max/mean.
         layer.ResetReading()
         for feature in layer:
             geom = feature.GetGeometryRef()
@@ -262,29 +424,37 @@ def _extract_gis_vector(file_path: str) -> dict:
                 if not geomtype:
                     geomtype = _normalize_geom_type(geom.GetGeometryType())
 
-                g_clone = geom.Clone()
                 if transform is not None:
-                    g_clone.Transform(transform)
+                    geom = geom.Clone()   # transform a copy, not the feature's own geometry
+                    geom.Transform(transform)
 
-                min_x, max_x, min_y, max_y = g_clone.GetEnvelope()
+                min_x, max_x, min_y, max_y = geom.GetEnvelope()
                 # Only record bbox if coordinates are valid WGS84 degrees
                 if src_srs is not None and -180.0 <= min_x <= 180.0 and -90.0 <= min_y <= 90.0:
-                    lons.extend([min_x, max_x])
-                    lats.extend([min_y, max_y])
+                    if bbox_acc is None:
+                        bbox_acc = [min_x, min_y, max_x, max_y]
+                    else:
+                        bbox_acc = [min(bbox_acc[0], min_x), min(bbox_acc[1], min_y),
+                                    max(bbox_acc[2], max_x), max(bbox_acc[3], max_y)]
 
-            for fname in numeric_fields:
-                if feature.IsFieldSetAndNotNull(fname):
-                    numeric_columns[fname].append(feature.GetField(fname))
-                else:
-                    numeric_columns[fname].append(None)
+            for col in numeric_columns:
+                col.add(numeric_value(feature, col.name))
 
             for dfname in date_fields:
                 if feature.IsFieldSetAndNotNull(dfname):
                     dt = _parse_iso_datetime(feature.GetFieldAsString(dfname))
                     if dt:
-                        timestamps.append(dt)
+                        time_range = _earliest_latest(time_range, dt)
 
-        bbox = [min(lons), min(lats), max(lons), max(lats)] if lons and lats else []
+        # Pass 2: histograms. Geometry is not needed, so GDAL is told to skip it.
+        def rows_again(names):
+            layer.SetIgnoredFields(["OGR_GEOMETRY"])
+            layer.ResetReading()
+            for feature in layer:
+                yield {name: numeric_value(feature, name) for name in names}
+
+        band_statistics = _numeric_statistics(numeric_columns, rows_again)
+        bbox = bbox_acc or []
         filename_title, filename_temporal = _mine_filename_metadata(file_path)
 
         layer_name = layer.GetName() or ""
@@ -296,10 +466,11 @@ def _extract_gis_vector(file_path: str) -> dict:
         )
 
         temporal_extent = {}
-        if timestamps:
+        earliest, latest = time_range
+        if earliest is not None:
             temporal_extent = {
-                "start": min(timestamps).isoformat(),
-                "end": max(timestamps).isoformat(),
+                "start": earliest.isoformat(),
+                "end": latest.isoformat(),
             }
         elif filename_temporal:
             temporal_extent = filename_temporal
@@ -313,13 +484,16 @@ def _extract_gis_vector(file_path: str) -> dict:
             "bbox": bbox,
             "format": dataset_format,
             "temporal_extent": temporal_extent,
-            "band_statistics": _compute_numeric_stats(numeric_columns),
+            "band_statistics": band_statistics,
         }
     finally:
         ds = None
 
 
-def _read_tabular_rows(file_path: str) -> tuple[list[str], list[dict], str]:
+def _tabular_source(file_path: str):
+    """(headers, rows, format). rows() returns a fresh iterator of {header: value} dicts,
+    so the file can be read twice without holding every row in memory.
+    rows(names) may return only the named columns (used by the second pass)."""
     ext = Path(file_path).suffix.lower()
 
     if ext in (".csv", ".txt"):
@@ -330,69 +504,145 @@ def _read_tabular_rows(file_path: str) -> tuple[list[str], list[dict], str]:
                 dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
             except csv.Error:
                 dialect = csv.excel
-            reader = csv.DictReader(f, dialect=dialect)
-            headers = [h.strip() for h in (reader.fieldnames or []) if h]
-            rows = list(reader)
+            top = list(itertools.islice(csv.reader(f, dialect=dialect), HEADER_SEARCH_ROWS))
+        skip = _header_row_index(top)  # title or note lines above the column names
+        headers = [h.strip() for h in (top[skip] if top else []) if h and h.strip()]
+        # Finnish and other European Excel versions write "64,8" and separate columns with
+        # ";". In such files a number with one comma can only be a decimal comma. Files
+        # separated by "," are left as they are ("1,234" could be a thousands separator).
+        decimal_commas = dialect.delimiter != ","
+
+        def rows(names=None):
+            # csv.reader + zip gives the same dicts as csv.DictReader (blank lines skipped,
+            # missing cells absent, duplicate headers: last one wins), but faster.
+            with open(file_path, "r", encoding="utf-8-sig", errors="replace") as f:
+                reader = csv.reader(f, dialect=dialect)
+                if decimal_commas:
+                    reader = ([_decimal_point(v) for v in row] for row in reader)
+                for _ in range(skip):
+                    next(reader, None)
+                # Header names are trimmed here too, so " lat " in the file matches the
+                # trimmed "lat" in headers (otherwise the column's values were never found).
+                raw = [h.strip() for h in (next(reader, None) or [])]
+                if names is None:
+                    for row in reader:
+                        if row:
+                            yield dict(zip(raw, row))
+                    return
+                position = {name: i for i, name in enumerate(raw)}
+                wanted = [(name, position[name]) for name in names if name in position]
+                for row in reader:
+                    if row:
+                        yield {name: row[i] for name, i in wanted if i < len(row)}
+
         return headers, rows, ("CSV" if ext == ".csv" else "TXT")
 
     if ext == ".xlsx":
         import openpyxl
-        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
-        ws = wb.active
-        row_iter = ws.iter_rows(values_only=True)
-        raw_headers = next(row_iter, ())
-        headers = [str(h).strip() if h is not None else "" for h in raw_headers]
-        rows = [
-            {headers[i]: row[i] for i in range(min(len(headers), len(row))) if headers[i]}
-            for row in row_iter
-        ]
-        wb.close()
+
+        def open_sheet():
+            wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+            return wb, wb.active.iter_rows(values_only=True)
+
+        wb, row_iter = open_sheet()
+        try:
+            top = list(itertools.islice(row_iter, HEADER_SEARCH_ROWS))
+        finally:
+            wb.close()
+        skip = _header_row_index(top)  # title or note rows above the column names
+        headers = [str(h).strip() if h is not None else "" for h in (top[skip] if top else ())]
+
+        def rows(names=None):
+            wb, row_iter = open_sheet()
+            try:
+                for row in itertools.islice(row_iter, skip + 1, None):
+                    if not _is_blank(row):  # empty rows are skipped, as in CSV files
+                        yield {headers[i]: row[i] for i in range(min(len(headers), len(row))) if headers[i]}
+            finally:
+                wb.close()
+
         return [h for h in headers if h], rows, "XLSX"
 
     if ext == ".xls":
         import xlrd
+        # Old .xls files hold at most 65,536 rows, so xlrd loading the sheet is fine.
         wb = xlrd.open_workbook(file_path)
         ws = wb.sheet_by_index(0)
         if ws.nrows == 0:
-            return [], [], "XLS"
-        headers = [str(ws.cell_value(0, c)).strip() for c in range(ws.ncols)]
-        rows = [
-            {headers[c]: ws.cell_value(r, c) for c in range(ws.ncols) if headers[c]}
-            for r in range(1, ws.nrows)
-        ]
+            return [], lambda names=None: iter(()), "XLS"
+        skip = _header_row_index(  # title or note rows above the column names
+            [ws.row_values(r) for r in range(min(HEADER_SEARCH_ROWS, ws.nrows))])
+        headers = [str(v).strip() for v in ws.row_values(skip)]
+
+        def rows(names=None):
+            for r in range(skip + 1, ws.nrows):
+                values = ws.row_values(r)
+                if not _is_blank(values):  # empty rows are skipped, as in CSV files
+                    yield {headers[c]: values[c] for c in range(ws.ncols) if headers[c]}
+
         return [h for h in headers if h], rows, "XLS"
 
     raise ValueError(f"Unsupported tabular format: {ext}")
 
 
+def _has_rows(rows) -> bool:
+    iterator = rows()
+    try:
+        return next(iterator, None) is not None
+    finally:
+        close = getattr(iterator, "close", None)
+        if close:
+            close()
+
+
 def _extract_tabular_points(file_path: str) -> dict:
-    headers, rows, dataset_format = _read_tabular_rows(file_path)
-    if not headers or not rows:
+    headers, rows, dataset_format = _tabular_source(file_path)
+    if not headers or not _has_rows(rows):
         raise ValueError("Tabular file is empty or missing headers.")
 
-    lower_map = {h.lower(): h for h in headers}
-    lon_col = next((lower_map[c] for c in LON_CANDIDATES if c in lower_map), None)
-    lat_col = next((lower_map[c] for c in LAT_CANDIDATES if c in lower_map), None)
+    lon_col = _coordinate_column(headers, LON_CANDIDATES)
+    lat_col = _coordinate_column(headers, LAT_CANDIDATES)
 
     if not lon_col or not lat_col:
         raise ValueError("No recognizable coordinate columns (lat/lon or x/y) found in tabular dataset.")
 
-    xs, ys = [], []
-    for row in rows:
+    date_cols = [h for h in headers if h.lower() in DATE_CANDIDATES]
+    numeric_columns = [
+        _NumericColumn(h) for h in headers
+        if h not in (lon_col, lat_col)
+        and not _is_id_column(h)
+        and h not in date_cols
+    ]
+
+    # Pass 1, streamed row by row: coordinate range, dates, min/max/mean.
+    min_x = min_y = max_x = max_y = None
+    time_range = (None, None)
+    for row in rows():
         try:
             x_val = float(row[lon_col])
             y_val = float(row[lat_col])
             if not (math.isnan(x_val) or math.isnan(y_val)):
-                xs.append(x_val)
-                ys.append(y_val)
+                if min_x is None:
+                    min_x = max_x = x_val
+                    min_y = max_y = y_val
+                else:
+                    if x_val < min_x: min_x = x_val
+                    elif x_val > max_x: max_x = x_val
+                    if y_val < min_y: min_y = y_val
+                    elif y_val > max_y: max_y = y_val
         except (ValueError, TypeError, KeyError):
-            continue
+            pass
 
-    if not xs or not ys:
+        for col in numeric_columns:
+            col.add(row.get(col.name))
+
+        for col in date_cols:
+            dt = _parse_iso_datetime(row.get(col))
+            if dt:
+                time_range = _earliest_latest(time_range, dt)
+
+    if min_x is None:
         raise ValueError("Coordinate columns contain no valid numeric coordinates.")
-
-    min_x, max_x = min(xs), max(xs)
-    min_y, max_y = min(ys), max(ys)
 
     # Infer EPSG:4326 if values fall in valid geographic degree bounds; otherwise leave CRS as gap
     if -180.0 <= min_x <= 180.0 and -180.0 <= max_x <= 180.0 and -90.0 <= min_y <= 90.0 and -90.0 <= max_y <= 90.0:
@@ -402,26 +652,14 @@ def _extract_tabular_points(file_path: str) -> dict:
         crs_str = ""
         bbox = []
 
-    date_cols = [h for h in headers if h.lower() in DATE_CANDIDATES]
-    numeric_cols = [
-        h for h in headers
-        if h not in (lon_col, lat_col)
-        and not _is_id_column(h)
-        and h not in date_cols
-    ]
-
-    numeric_data = {col: [row.get(col) for row in rows] for col in numeric_cols}
-    timestamps = []
-    for col in date_cols:
-        for row in rows:
-            dt = _parse_iso_datetime(row.get(col))
-            if dt:
-                timestamps.append(dt)
+    # Pass 2: histograms.
+    band_statistics = _numeric_statistics(numeric_columns, rows)
 
     filename_title, filename_temporal = _mine_filename_metadata(file_path)
+    earliest, latest = time_range
     temporal_extent = (
-        {"start": min(timestamps).isoformat(), "end": max(timestamps).isoformat()}
-        if timestamps
+        {"start": earliest.isoformat(), "end": latest.isoformat()}
+        if earliest is not None
         else filename_temporal
     )
 
@@ -434,7 +672,7 @@ def _extract_tabular_points(file_path: str) -> dict:
         "bbox": bbox,
         "format": dataset_format,
         "temporal_extent": temporal_extent,
-        "band_statistics": _compute_numeric_stats(numeric_data),
+        "band_statistics": band_statistics,
     }
 
 
