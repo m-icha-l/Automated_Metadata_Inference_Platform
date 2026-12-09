@@ -318,6 +318,7 @@ All 9 samples finish in under 1 second each. The 185 MB NEON point cloud takes 0
 | B-3 | A corrupted or fake `.las` / `.laz` file raised `LaspyException`, which wasn't caught, so `/infer/` returned **500** instead of 400. Files with cut-off point data gave a 400, but with cryptic messages ("buffer size must be a multiple of element size") | Negative testing | **Fixed** (8 Dec 2026): every reading error becomes a 400 with a clear message. Checked on 6 broken files (cut header, fake, empty, cut point data in LAS and LAZ, garbage after the header); regression cases added to T-03 |
 | B-4 | An all-nodata raster gave an empty histogram, which then failed validation, so the draft couldn't be submitted | Testing with real rasters | **Fixed**; test U-09 |
 | B-5 | XML with a time period failed XSD validation, because pygeometa writes the pre-3.2 GML namespace | End-to-end test | **Fixed** (namespace switched to GML 3.2); covered by T-02 and N-22 |
+| B-6 | A path-like time zone (`/etc/x`, `../x`) made `zoneinfo` raise `ValueError`, which wasn't caught, so `/validate/` and `/submit/` returned **500**. The time zone is a free-text field. A zone with spaces (`" Europe/Helsinki "`) was silently ignored | Writing unit tests (N-12, N-13, N-49 failed first) | **Fixed** (8 Dec 2026): `ValueError` caught and the zone name trimmed in `engine_adapters._with_timezone` |
 | B-7 | Spreadsheets and CSV files with a **title row above the column names**, or **units in the column names** (`Latitude (decimal degrees N)`), were rejected with "No recognizable coordinate columns". Only exact names like `lat` were accepted, and row 1 was always taken as the column names. Blank rows in Excel files were counted as nodata | Testing the real NSIDC `.xls` samples (both rejected) | **Fixed** (8 Dec 2026): the column names are looked for in the top 20 rows, and a name followed by units in brackets counts. Names like `lateral` still don't. Old and new output compared on every tabular sample: identical apart from the two `.xls` files, which now work. Tests E-05…E-09; both files also pass T-02 |
 | B-8 | KML files got meaningless keywords and statistics: GDAL's KML reader adds display fields to every layer (`tessellate`, `extrude`, `visibility`, `drawOrder`, …; −1 = not set), and these were reported as the dataset's keywords and as its statistics (min = max = −1) | Writing the KML test (E-10) | **Fixed** (8 Dec 2026): KML display fields are left out of keywords and statistics; the KML time fields are still used for the time period. Regression test E-11 |
 | B-9 | A vector or point cloud file in a **projection without an EPSG code** (for example NSIDC's polar stereographic with central meridian −80°) was rejected: GDAL raised "OGR Error: Unsupported SRS" while looking for a code, and the whole upload failed. Without that error, only the projection's name would have been returned, which doesn't define it | Testing the real MASIE shapefile | **Fixed** (8 Dec 2026): the error is caught and the projection is returned as its full WKT definition, the same way raster files already did (the UI shows it in short form). Tests E-14, E-15; the file also passes T-02 |
@@ -326,7 +327,6 @@ All 9 samples finish in under 1 second each. The 185 MB NEON point cloud takes 0
 | B-12 | A CSV with **decimal commas** (`64,8`, columns separated by `;`), as Finnish and other European Excel versions save it, was rejected with "Coordinate columns contain no valid numeric coordinates" | Edge-case testing | **Fixed** (8 Dec 2026): in files separated by `;`, tab or `\|`, a number with one comma is read as a decimal comma. Files separated by `,` are unchanged, because there `"1,234"` can be a thousands separator. Tests E-17, E-18 |
 | B-13 | **Zipped shapefile problems:** a zip with two shapefiles silently read only the first; a zip without the `.shx` (or `.dbf`) file gave GDAL's technical message "Set SHAPE_RESTORE_SHX config option to YES…" | Team task list (edge cases), confirmed by testing | **Fixed** (8 Dec 2026): two datasets of the same type in one zip give a clear error naming them; a missing `.shx` / `.dbf` gives a plain message saying which file is missing. A missing `.prj` is still accepted (the coordinate system becomes a gap). Tests E-19…E-21 |
 | B-14 | **NetCDF grids:** a file with `lat` / `lon` axes in degrees but no projection definition (older COARDS convention) got **no coordinate system or bounding box**, and values stored as integers with a scale factor were reported **unscaled** (air temperature 22,700–30,260 instead of 227.0–302.6 K) | Testing the real `air_temperature.nc` sample | **Fixed** (8 Dec 2026) in `raster_extraction.py`: such grids are treated as WGS84 (EPSG:4326) when both axes are in degrees, and the scale factor and offset are applied to the statistics. Old and new output compared on every raster sample: only `air_temperature.nc` changes. Tests R-07…R-09 |
-| B-6 | A path-like time zone (`/etc/x`, `../x`) made `zoneinfo` raise `ValueError`, which wasn't caught, so `/validate/` and `/submit/` returned **500**. The time zone is a free-text field. A zone with spaces (`" Europe/Helsinki "`) was silently ignored | Writing unit tests (N-12, N-13, N-49 failed first) | **Fixed** (8 Dec 2026): `ValueError` caught and the zone name trimmed in `engine_adapters._with_timezone` |
 
 ---
 
@@ -401,13 +401,46 @@ None of the four cases crashed: each either worked or told the user why the file
 
 ## 9. Acceptance tests
 
-Each user story gets at least one acceptance test, run manually in the UI (or in Swagger at `/api/v1/docs/`) from the user's point of view. Fill in one row per story from the project backlog.
+One acceptance test per user story, run by hand in the UI (http://localhost:5173) from the researcher's point of view. The user stories were written by the team from the customer's requirements and the implemented features, grouped by data type (raster, vector, point cloud) plus the steps every upload goes through (flow).
 
-| ID | User story | Acceptance criteria | Steps | Expected result | Actual result | Pass / Fail | Tester, date |
+**Before testing:** start the platform (`docker compose up`), create a user if needed (`docker compose exec web python manage.py createsuperuser`), and log in to the UI. All test files are in `samples/`.
+
+**How to fill in:** run the steps, write what actually happened in "Actual result", then Pass or Fail, your name and the date. If something fails, describe it and add it to section 7 as a bug.
+
+### User stories
+
+| ID | User story |
+|---|---|
+| US-R1 | As a researcher, I want to upload a raster file so that its coordinate system, extent and format are filled in automatically. |
+| US-R2 | As a researcher, I want to see the value statistics of my raster so that I can check the data before publishing. |
+| US-R3 | As a researcher, I want to upload NetCDF climate data so that it gets real values and a location. |
+| US-V1 | As a researcher, I want to upload a GeoJSON file or a zipped shapefile so that the geometry type and extent are filled in automatically. |
+| US-V2 | As a researcher, I want to upload a CSV or Excel table with coordinate columns so that it is treated as point data. |
+| US-V3 | As a researcher, I want a clear message if my zipped shapefile is incomplete so that I know what to fix. |
+| US-P1 | As a researcher, I want to upload a LAS/LAZ point cloud so that its format, version, extent and date are filled in automatically. |
+| US-P2 | As a researcher, I want to see the height distribution of my point cloud so that I can spot errors. |
+| US-F1 | As a researcher, I want to see which required fields are missing so that I know what to fill in. |
+| US-F2 | As a researcher, I want to review everything on a QAQC screen before publishing so that no wrong metadata is published. |
+| US-F3 | As a researcher, I want my record published to the catalogue with an identifier so that others can find it. |
+| US-F4 | As a researcher, I want a clear error message if my file can't be read so that I know what went wrong. |
+| US-F5 | As a user, I want to log in so that only authorised people can submit metadata. |
+
+### Acceptance tests
+
+| ID | Story | Steps | Expected result | Also automated | Actual result | Pass / Fail | Tester, date |
 |---|---|---|---|---|---|---|---|
-| A-01 | *As a researcher, I want the platform to read my file so that I don't have to type technical metadata.* | CRS, bbox, format and statistics are filled in automatically | 1. Log in. 2. Upload `LisbonElevation.tif`. | Draft shows CRS, bbox, format, min/max/mean and histogram; missing fields are marked | | | |
-| A-02 | | | | | | | |
+| A-01 | US-R1 | 1. Upload `LisbonElevation.tif`. 2. Look at the draft. | Coordinate system (EPSG:4326), bounding box (Lisbon area), format and data type "grid" are filled in and marked *inferred* | R-02, R-06, T-02 | | | |
+| A-02 | US-R2 | 1. Upload `LisbonElevation.tif`. 2. Fill in the missing fields. 3. Go to the QAQC screen. | Min, max, mean and nodata are shown, with a histogram of the values (about −7 to 218) | R-01, R-06, U-08 | | | |
+| A-03 | US-R3 | 1. Upload `air_temperature.nc`. 2. Look at the draft and the statistics. | Coordinate system EPSG:4326, a bounding box over North America, temperatures 227.0–302.6 (kelvin), not 22,700–30,260 | R-07 | | | |
+| A-04 | US-V1 | 1. Upload `oulu_monitoring_sites.geojson`. 2. Start again and upload `masie_ice_r00_v01_2025001_1km.zip`. | GeoJSON: geometry "point", EPSG:4326, bounding box around Oulu. Shapefile: geometry "surface", polar projection (WKT), bounding box around the Arctic | E-01, E-15, T-02 | | | |
+| A-05 | US-V2 | 1. Upload `oulu_lake_depths.csv`. 2. Start again and upload `HPIP_Churapcha_full.xls`. | Both: geometry "point", EPSG:4326 and a bounding box (CSV: around Oulu; Excel: Yakutia, 125–133 E, 61–68 N); statistics of a number column | E-03, E-09, T-02 | | | |
+| A-06 | US-V3 | 1. Unzip `masie_ice_r00_v01_2025001_1km.zip`, delete the `.shx` file and zip the rest. 2. Upload the new zip. | A readable message: "…is missing its .shx file. A shapefile needs the .shp, .shx and .dbf files…". No crash, no technical GDAL text | E-20 | | | |
+| A-07 | US-P1 | 1. Upload `utm15.las`. 2. Look at the draft. | Format LAS, version 1.2, coordinate system EPSG:26915, a bounding box in Iowa (USA), keywords "point cloud" and "lidar" | P-04, T-02 | | | |
+| A-08 | US-P2 | 1. Upload `autzen.laz` (56 MB; if it's missing, use `NEON-DS-Sample-LiDAR-Point-Cloud.las`). 2. Fill in the missing fields. 3. Go to the QAQC screen. | Min, max and mean height and a height histogram are shown; for Autzen also the date 17 July 2013 and a bounding box at Eugene, Oregon | P-01, P-11 | | | |
+| A-09 | US-F1 | 1. Upload `LisbonElevation.tif`. 2. Look at which fields are marked. 3. Try to continue or submit with one required field (e.g. abstract) empty. | Abstract, contact email, topic category, lineage and the time period are marked *missing*. With a required field empty the record is not accepted, and the missing field is named | U-01, U-06, U-11, U-13 | | | |
+| A-10 | US-F2 | 1. Upload `LisbonElevation.tif` and fill in all missing fields. 2. Go to the QAQC screen. 3. Tick only one or two of the three boxes and try to submit. 4. Tick all three and submit. | Three sections are shown: location (bounding box, map, coordinate system, format), time period and time zone, and value statistics with a histogram. Nothing can be edited here ("Back to metadata form" returns to the form). "Submit Metadata" stays disabled until all three boxes are ticked | U-14, U-15 | | | |
+| A-11 | US-F3 | 1. Complete A-10. 2. Note the identifier shown. 3. Open the catalogue (http://localhost:5050) and find the record. 4. Open its XML link. | An identifier is shown after submitting. The record appears in the catalogue with its title, and the XML link opens the ISO 19139 document | U-17, U-18, U-20, T-02 | | | |
+| A-12 | US-F4 | 1. Rename any text file to `damaged.xlsx`. 2. Upload it. | A readable error: "…could not be opened. The file may be damaged, incomplete or not the format its ending says". No crash or blank page | T-03, P-09 | | | |
+| A-13 | US-F5 | 1. Open the UI in a private browser window. 2. Try to upload without logging in. 3. Log in with a wrong password. 4. Log in with the right one. | Without logging in, the upload isn't possible (a login card is shown). A wrong password gives an error. After logging in, the upload step opens | U-03 | | | |
 
-*A-01 is an example; replace it with the real user stories.*
-
-Where a story is already covered by an automated test, reference it in "Actual result" (for example "also covered by T-02").
+*"Also automated" lists the automated tests that check the same thing. They don't replace the manual run: an acceptance test checks the story from the user's side, in the real UI.*

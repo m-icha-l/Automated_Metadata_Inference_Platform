@@ -7,9 +7,9 @@ back to the portal to finish the upload.
 
 **Target delivery:** 11 Dec 2026
 
-> **Work in progress.** The backend (upload, inference, validation, storage, API) is
-> implemented. The user interface and the connection to the portal are not in this repo yet.
-> This README separates what is implemented from what is planned; see
+> **Status.** The backend (upload, inference, validation, storage, API), the user interface
+> (`frontend/`) and the public catalogue are implemented. The portal side (the Upload button
+> that opens this service, and sending the data file onward) is DIWA's part. See
 > [Plan and status](#plan-and-status).
 
 ---
@@ -21,11 +21,11 @@ back to the portal to finish the upload.
  │  DIWA Upload Portal     │
  │  [ Upload ] button      │
  └───────────┬─────────────┘
-             │ 1. user clicks Upload -> redirected to our interface
+             │ 1. user clicks Upload -> opens our interface
              ▼
  ┌─────────────────────────┐
- │  Our interface          │   not in this repo yet (tasks 3 & 4)
- │  file picker + form     │   to be built against openapi.yaml
+ │  Upload interface       │   frontend/ (React), http://localhost:5173
+ │  login + file picker    │
  └───────────┬─────────────┘
              │ 2. POST /api/v1/infer/   (multipart file)
              ▼
@@ -33,22 +33,25 @@ back to the portal to finish the upload.
  │  Django REST API   (api/views.py -> api/services.py)     │
  │                                                          │
  │   3. Inference engine  (api/metadata_engine/)            │
- │      ├─ rasters: GDAL -> CRS, bbox, dates, statistics    │
+ │      ├─ rasters: GDAL -> CRS, bbox, statistics,          │
+ │      │   histogram                                       │
  │      ├─ vector / tabular: GDAL-OGR, CSV/Excel parsing,   │
- │      │   filename mining -> CRS, bbox, dates, keywords   │
- │      ├─ point clouds (LAS/LAZ): header via laspy ->      │
- │      │   CRS, WGS84 bbox, Z range, class keywords       │
+ │      │   filename mining -> CRS, bbox, dates, keywords,  │
+ │      │   statistics                                      │
+ │      ├─ point clouds (LAS/LAZ): laspy -> CRS, WGS84      │
+ │      │   bbox, date, height statistics + histogram,      │
+ │      │   class keywords                                  │
  │      └─ every field tagged "inferred" or "missing"       │
  │                                                          │
  │   -> draft record + gap report returned to the interface │
  └───────────┬──────────────────────────────────────────────┘
-             │ 4. user corrects wrong guesses, fills the gaps
-             │    (interface can call POST /validate/ as often as it likes)
+             │ 4. metadata form: user corrects wrong guesses, fills the gaps
+             │    (the form calls POST /validate/ to check the record)
              ▼
  ┌─────────────────────────┐
- │  Confirmation popup     │   not in this repo yet (task 4)
- │  map, dates + timezone, │   user confirms before submitting
- │  value distribution     │
+ │  QAQC screen            │   user ticks three boxes before submitting:
+ │  map + bbox, dates +    │   location, time period, value distribution
+ │  timezone, histogram    │
  └───────────┬─────────────┘
              │ 5. POST /api/v1/submit/   { record, qaqc_confirmed }
              ▼
@@ -65,11 +68,14 @@ back to the portal to finish the upload.
  │       record + version + provenance tags + QAQC          │
  └───────────┬──────────────────────────────────────────────┘
              │ 6. 201 { record_id, identifier, access_url }
-             ▼
- ┌─────────────────────────┐
- │  Back to DIWA Portal    │   not started
- │  finish upload          │   data file goes to the returned access_url
- └─────────────────────────┘
+             ├──────────────────────────────┐
+             ▼                              ▼
+ ┌─────────────────────────┐   ┌──────────────────────────────┐
+ │  Back to DIWA Portal    │   │  Catalogue (pygeoapi)        │
+ │  return link with the   │   │  OGC API - Records, public,  │
+ │  identifier + access URL│   │  http://localhost:5050       │
+ │  (set in the UI's .env) │   │  each record + its ISO XML   │
+ └─────────────────────────┘   └──────────────────────────────┘
 
   Storage: PostgreSQL + PostGIS (Docker)
 ```
@@ -78,13 +84,14 @@ back to the portal to finish the upload.
 
 | # | Where | What happens |
 |---|-------|--------------|
-| 1 | Portal | Upload button redirects the user to this service's interface. |
-| 2 | Interface -> API | File is sent to `POST /api/v1/infer/`. Checks: login, size limit (`MAX_UPLOAD_MB`, default 200), extension allow-list. The file is written to a temp dir and deleted afterwards; **only metadata is kept**. |
-| 3 | Engine | `infer_metadata()` extracts what it can with GDAL/OGR (or laspy for point clouds). `detect_gaps()` marks each field `inferred` or `missing`. The adapter converts the result to the API record format. |
-| 4 | Interface | User sees the pre-filled form with gaps highlighted. `POST /validate/` returns `is_valid`, `gap_report` and `schema_errors` without storing anything. |
-| 5 | Interface | Confirmation popup shows location, dates/timezone and value distribution (`statistics.histogram`). The user confirms; `/submit/` refuses records without `qaqc_confirmed: true`. |
+| 1 | Portal | Upload button opens this service's interface. |
+| 2 | Interface -> API | The user logs in and picks a file, which is sent to `POST /api/v1/infer/`. Checks: login, size limit (`MAX_UPLOAD_MB`, default 200), extension allow-list. The file is written to a temp dir and deleted afterwards; **only metadata is kept**. |
+| 3 | Engine | `infer_metadata()` extracts what it can with GDAL/OGR (or laspy for point clouds). `detect_gaps()` marks each field `inferred` or `missing`. The adapter converts the result to the API record format. A file that can't be read gives a 400 with the reason. |
+| 4 | Interface | The metadata form shows the pre-filled fields with gaps highlighted. `POST /validate/` returns `is_valid`, `gap_report` and `schema_errors` without storing anything. |
+| 5 | Interface | The QAQC screen shows the location (bounding box and map), the time period and time zone, and the value statistics with a histogram. Nothing is edited here; the user ticks three confirmation boxes, and `/submit/` refuses records without `qaqc_confirmed: true`. |
 | 6 | API | `POST /api/v1/submit/` runs the same gate as `/validate/`, so API clients cannot skip gap detection or schema validation. Then it assigns an identifier and stores everything atomically. |
-| 7 | Portal | User returns to the portal to finish the upload, using the `access_url` from step 6. |
+| 7 | Catalogue | The published record appears in the public catalogue (OGC API - Records) with its ISO 19139 XML. |
+| 8 | Portal | If `VITE_PORTAL_RETURN_URL` is set, the result page links back to the portal with the identifier and `access_url`. Sending the data file onward is DIWA's part. |
 
 `/validate/` and `/submit/` call the same `check_record()`. Views contain no business logic;
 they call functions in `api/services.py`. If fields are missing, the XML is not generated,
@@ -94,14 +101,14 @@ so an empty `schema_errors` then means the schema check was skipped, not that it
 
 ## Plan and status
 
-**Status as of 6 Dec 2026.** The whole backend pipeline runs on every file in `samples/`
-(GeoTIFF, ASCII grid, NetCDF, LAS, CSV, GeoJSON) without fakes: upload, inference, gap
-report, submission, ISO 19139 XML and XSD validation (`api/tests_end_to_end.py`). The
-catalogue (OGC API - Records) serves submitted records. The UI and the portal hand-off are
-not in this repo.
+**Status as of 9 Dec 2026.** The whole backend pipeline runs without fakes on every file in
+`samples/` (GeoTIFF, ASCII grid, NetCDF, LAS/LAZ, CSV, Excel, GeoJSON, zipped shapefiles) and
+on generated HDF4/HDF5, KML, JSON and TXT files: upload, inference, gap report, submission,
+ISO 19139 XML and XSD validation (`api/tests_end_to_end.py`). The catalogue (OGC API -
+Records) serves submitted records. The UI (`frontend/`) covers upload, the metadata form, the
+QAQC screen and the result page with an optional portal return link.
 
-Status values: **Implemented**, **Partial** (works, with limits noted),
-**Not in this repo yet**, **Not started**.
+Status values: **Implemented**, **Partial** (works, with limits noted), **Not started**.
 
 ### General plan
 
@@ -110,10 +117,10 @@ Status values: **Implemented**, **Partial** (works, with limits noted),
 | 1. Portal upload button -> our interface | Not started | No redirect or integration with the portal. |
 | 2. File upload to the service | Implemented | `POST /infer/`: authentication, size limit (`MAX_UPLOAD_MB`), extension allow-list, sanitised temp file. |
 | 3. Engine infers metadata | Implemented | Rasters, vector, tabular and point cloud files: CRS, bbox, dates where the file has them, format, data/geometry type, keywords, statistics and a value histogram. See [Metadata inference](#metadata-inference). |
-| 4. User reviews and fills gaps | Partial | API side implemented (gap report, `/validate/`). Form UI not in this repo yet. |
-| 5. Visual confirmation popup | Partial | API side implemented: `/submit/` requires `qaqc_confirmed: true` and stores the confirmation. Popup UI not in this repo yet. |
+| 4. User reviews and fills gaps | Implemented | Metadata form in the UI (`MetadataEditor.tsx`) with gaps highlighted; the API side is the gap report and `/validate/`. |
+| 5. Visual confirmation | Implemented | QAQC screen in the UI (`QaqcReview.tsx`): map, time period, histogram and three confirmation boxes. `/submit/` requires `qaqc_confirmed: true` and stores the confirmation. |
 | 6. Save as ISO 19139 | Implemented | Every record field reaches the XML, which passes XSD validation, and is stored with versioning and provenance. |
-| 7. Finish upload back on the portal | Not started | No return redirect, no hand-off to the portal, and nothing uploads the data file to the `access_url`. |
+| 7. Finish upload back on the portal | Partial | The result page links back to the portal with the identifier and `access_url` when `VITE_PORTAL_RETURN_URL` is set. Nothing in this service uploads the data file to the `access_url`; that is DIWA's part. |
 | 8. Catalogue (OGC API - Records) | Implemented | pygeoapi at port 5050 with `bbox`, `datetime` and `q` search. See [Catalogue](#catalogue-ogc-api---records). |
 
 ### Components and status
@@ -125,8 +132,8 @@ the docstrings in `services.py` are the contract.
 | Task | Component / function | Status | Notes |
 |------|----------------------|--------|-------|
 | 1 Inference | `infer(path, ext)`; owns `SUPPORTED_EXTENSIONS` | Implemented | Returns a draft record dict; raises `UnreadableFile` with a readable message for unsupported or unreadable input. EXIF (photos) not implemented. |
-| 3 Form | none (UI) | Not in this repo yet | Build against `openapi.yaml`; ask the API for gaps rather than keeping a separate required-field list. |
-| 4 QAQC screen | none (UI) | Not in this repo yet | Map, dates + timezone, value histogram (`statistics.histogram`). Send `qaqc_confirmed: true` on submit. |
+| 3 Form | `frontend/src/components/MetadataEditor.tsx` | Implemented | Built against `openapi.yaml`; asks the API for gaps rather than keeping a separate required-field list. |
+| 4 QAQC screen | `frontend/src/components/QaqcReview.tsx` | Implemented | Map, dates + timezone, value histogram (`statistics.histogram`). Sends `qaqc_confirmed: true` on submit. |
 | 5 Schema validation | `to_xml(record)`, `validate_xml(xml)` | Implemented | ISO 19139 XML (pygeometa) and XSD validation. Schematron / INSPIRE checks not added. |
 | 6 Identifier and URL | `assign_identifier(record)` | Implemented | `<prefix><uuid>` and an Allas URL, both set in `.env`. A different scheme (e.g. DOI) would only change `identifiers.py`. |
 | 7 API | views, serializers, OpenAPI | Implemented | |
