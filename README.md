@@ -6,7 +6,7 @@ metadata**, highlights missing fields, asks the user to **visually confirm** the
 assigns a persistent identifier, publishes the record to an OGC API - Records catalogue, and
 hands the user back to the portal to finish the upload.
 
-> **Status -> implementation done, HANDING OVER to the costumer** The backend (upload, inference, ISO 19139 XML generation/validation, PostGIS
+> **Status -> implementation done, HANDING OVER to the customer** The backend (upload, inference, ISO 19139 XML generation/validation, PostGIS
 > storage, REST API), the Web UI (`frontend/`), and the public `pygeoapi` catalogue are
 > implemented. The portal side (opening this service from the DIWA Upload button and sending
 > the data file to the returned `access_url`) is DIWA's part. See
@@ -131,7 +131,7 @@ docker compose exec web python manage.py createsuperuser
 Services:
 - **Web UI (dev):** http://localhost:5173/ (or static Nginx `ui-prod` on http://localhost:8080/ with `--profile prod`)
 - **Swagger UI (API docs):** http://localhost:8000/api/v1/docs/
-- **Django Admin (read-only):** http://localhost:8000/admin/
+- **Django Admin (read-only; delete enabled):** http://localhost:8000/admin/
 - **Catalogue (OGC API - Records):** http://localhost:5050/
 
 For full container commands, tests, troubleshooting, and non-Docker setup, see [docs/setup_doc.md](docs/setup_doc.md).
@@ -147,7 +147,7 @@ For full container commands, tests, troubleshooting, and non-Docker setup, see [
   - `GET /api/v1/records/` and `GET /api/v1/records/<uuid>/` — approved records (authenticated)
   - `GET /api/v1/records/<uuid>/xml/` — ISO 19139 XML (public)
   - `GET /api/v1/docs/` and `GET /api/v1/schema/` — Swagger UI and OpenAPI schema
-- **Inference & XML Engine (`api/metadata_engine/`):** Supports rasters (`.tif`, `.tiff`, `.asc`, `.hdf`, `.hdf5`, `.nc`), vectors (`.geojson`, `.json`, `.kml`, zipped shapefiles `.zip`), tables (`.csv`, `.txt`, `.xls`, `.xlsx`), and point clouds (`.las`, `.laz`). See [docs/engine_doc.md](docs/engine_doc.md) for extraction rules and limitations.
+- **Inference & XML Engine (`api/metadata_engine/`):** Supports rasters (`.tif`, `.tiff`, `.asc`, `.hdf`, `.hdf5`, `.nc`), vectors (`.geojson`, `.json`, `.kml`, zipped shapefiles/GeoJSON/KML `.zip`), tables (`.csv`, `.txt`, `.xls`, `.xlsx`), and point clouds (`.las`, `.laz`). See [docs/engine_doc.md](docs/engine_doc.md) for extraction rules and limitations.
 - **Catalogue (`catalogue/`):** `pygeoapi` (`0.23.5`) serves `APPROVED` records from the `catalogue_record` PostGIS view (`api/migrations/0004_catalogue_view.py`) via `catalogue/diwa_records.py` with `bbox`, `datetime` overlap, and `q` keyword search.
 
 ---

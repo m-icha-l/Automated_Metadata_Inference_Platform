@@ -28,12 +28,12 @@ The platform returns `{ record_id, identifier, access_url }` on `POST /api/v1/su
 ### CORS, Portal Return Link & Runtime URLs
 - **Backend `.env`:** Set `CORS_ALLOWED_ORIGINS` to the deployed UI/portal origin(s).
 - **Frontend (`ui` / `ui-prod`):** Set `VITE_API_BASE_URL`, `VITE_PORTAL_RETURN_URL`, and `VITE_PORTAL_ALLOWED_ORIGINS` (see [frontend_doc.md](frontend_doc.md)).
-- The UI only redirects to `?return_url=...` if its origin matches `VITE_PORTAL_ALLOWED_ORIGINS` or `VITE_PORTAL_RETURN_URL`; otherwise it falls back to `VITE_PORTAL_RETURN_URL`.
+- The UI only uses `?return_url=...` for the **Return to Portal** link if its origin matches `VITE_PORTAL_ALLOWED_ORIGINS` or `VITE_PORTAL_RETURN_URL`; otherwise it falls back to `VITE_PORTAL_RETURN_URL`.
 
 ### Production Django & XML Defaults (`.env`)
 - Switch from dev mode (`DJANGO_DEBUG=true` in `docker-compose.yml`) to `DJANGO_DEBUG=false`, and set `SECRET_KEY` and `ALLOWED_HOSTS`.
-- Optionally set `MAX_UPLOAD_MB` (default `200`) and `METADATA_*` defaults (language, rights, organization, contact/author names and roles) in `.env`.
-- Update `django_url` and contact/provider URLs in [catalogue/pygeoapi-config.yml](../catalogue/pygeoapi-config.yml) for the production domain.
+- Optionally set `MAX_UPLOAD_MB` (default `200`) and `METADATA_*` defaults (language, rights, organization, contact/author names, author email, and roles) in `.env`.
+- Update `server.url`, `django_url`, and metadata/contact/provider URLs in [catalogue/pygeoapi-config.yml](../catalogue/pygeoapi-config.yml) for the production domain.
 
 ---
 
@@ -42,7 +42,7 @@ The platform returns `{ record_id, identifier, access_url }` on `POST /api/v1/su
 *(For metadata extraction, file format, and XML engine limitations, see [engine_doc.md, section 14](engine_doc.md#14-limitations).)*
 
 - **Uploaded files are not stored:** `/api/v1/infer/` deletes the uploaded file immediately after metadata extraction; the portal must handle file storage at `access_url`.
-- **Development server & admin:** `docker-compose.yml` runs Django's `runserver` (`DJANGO_DEBUG=true`), and `/admin/` is a read-only dev tool. Deploy behind a production WSGI/ASGI server (e.g. Gunicorn + Nginx).
+- **Development server & admin:** `docker-compose.yml` runs Django's `runserver` (`DJANGO_DEBUG=true`), and `/admin/` is a dev tool (read-only except deleting `MetadataRecord` rows). Deploy behind a production WSGI/ASGI server (e.g. Gunicorn + Nginx).
 - **Immediate publishing & no record editing:** Validated submissions become `APPROVED` and appear in the `pygeoapi` catalogue immediately (no review queue). Updating an existing record (`v2+`) is not implemented yet.
-- **No search UI or GEMET autocomplete:** The Task 10 catalogue search UI is not included (`pygeoapi` exposes the OGC API - Records endpoint on `:5050`), and keywords are free-text rather than fetched from GEMET.
+- **No search UI or GEMET autocomplete:** A catalogue search UI is not included (`pygeoapi` exposes the OGC API - Records endpoint on `:5050`), and keywords are free-text rather than fetched from GEMET.
 - **UI notes:** **"Start empty draft"** bypasses file inference (added for testing/debugging workflows without uploading a file); the QAQC bounding-box map loads tiles from OpenStreetMap (`tile.openstreetmap.org`). Direct API callers (bypassing the UI timezone dropdown) are not rejected for typos in `temporal_extent.timezone`.
