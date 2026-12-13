@@ -1,17 +1,11 @@
 import { useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import { ApiError, inferMetadata } from "../api/client";
-import { SUPPORTED_EXTENSIONS } from "../config";
 import type { InferResponse } from "../types/metadata";
 
 interface UploadFormProps {
   disabled: boolean;
   onInferred: (result: InferResponse) => void;
   onStartEmpty: () => void;
-}
-
-function getExtension(filename: string): string {
-  const dot = filename.lastIndexOf(".");
-  return dot >= 0 ? filename.slice(dot).toLowerCase() : "";
 }
 
 function formatFileSize(bytes: number): string {
@@ -27,38 +21,26 @@ export function UploadForm({ disabled, onInferred, onStartEmpty }: UploadFormPro
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function validateAndSetFile(selected: File | null) {
+  function selectFile(selected: File | null) {
     setError(null);
-    if (!selected) {
-      setFile(null);
-      return;
-    }
-
-    const ext = getExtension(selected.name);
-    if (!SUPPORTED_EXTENSIONS.includes(ext as (typeof SUPPORTED_EXTENSIONS)[number])) {
-      setFile(null);
-      setError(`Unsupported file type '${ext || "(none)"}'.`);
-      return;
-    }
-
     setFile(selected);
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    validateAndSetFile(e.target.files?.[0] ?? null);
+    selectFile(e.target.files?.[0] ?? null);
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setDragging(false);
     if (loading) return;
-    validateAndSetFile(e.dataTransfer.files?.[0] ?? null);
+    selectFile(e.dataTransfer.files?.[0] ?? null);
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!file) {
-      setError("Select a supported dataset file first.");
+      setError("Select a dataset file first.");
       return;
     }
 
@@ -102,7 +84,6 @@ export function UploadForm({ disabled, onInferred, onStartEmpty }: UploadFormPro
           <input
             type="file"
             aria-label="Select dataset file"
-            accept={SUPPORTED_EXTENSIONS.join(",")}
             onChange={handleFileChange}
             disabled={loading}
           />
@@ -123,7 +104,7 @@ export function UploadForm({ disabled, onInferred, onStartEmpty }: UploadFormPro
           </svg>
           <p className="dropzone-title">Drop a dataset file here, or click to browse</p>
           <p className="dropzone-hint">
-            Supported: {SUPPORTED_EXTENSIONS.join(", ")} (shapefiles must be zipped)
+            Supported: raster, vector, point cloud, and tabular files (shapefiles must be zipped; type and size limits are checked by the server)
           </p>
           {file && (
             <div className="file-pill">

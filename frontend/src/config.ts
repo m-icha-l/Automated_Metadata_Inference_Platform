@@ -69,23 +69,3 @@ export function getPortalReturnUrl(): string {
   }
   return fallbackUrl;
 }
-
-// Mirrors SUPPORTED_EXTENSIONS in api/services.py; file size limits are enforced by the API.
-export const SUPPORTED_EXTENSIONS = [
-  ".zip",
-  ".geojson",
-  ".json",
-  ".kml",
-  ".csv",
-  ".txt",
-  ".xls",
-  ".xlsx",
-  ".tif",
-  ".tiff",
-  ".asc",
-  ".hdf",
-  ".hdf5",
-  ".nc",
-  ".las",
-  ".laz",
-] as const;
