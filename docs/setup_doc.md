@@ -98,7 +98,10 @@ docker compose exec -T web python manage.py test api.tests_end_to_end
 
 # Metadata engine checks
 docker compose exec -T web python manage.py test api.metadata_engine.test_vector
-docker compose exec -T web python -m api.metadata_engine.test_raster
+docker compose exec -T web python manage.py test api.metadata_engine.test_raster
+docker compose exec -T web python manage.py test api.metadata_engine.test_raster_netcdf
+docker compose exec -T web python manage.py test api.metadata_engine.test_pointcloud
+docker compose exec -T -e DJANGO_SETTINGS_MODULE=djangoapp.settings web python -m api.metadata_engine.test_raster
 docker compose exec -T web python -m api.metadata_engine.test_pointcloud
 
 # Frontend TypeScript check + production bundle build
@@ -113,3 +116,19 @@ docker compose exec -T ui npm run build
 - **View logs for a service:** `docker compose logs -f web` (or `db`, `catalogue`, `ui`, `ui-prod`).
 - **Port conflict (`5432`, `8000`, `5050`, `5173`, `8080`):** Stop the conflicting local process or adjust the host port in `docker-compose.yml`.
 - **Session cookie issues in browser:** Access both the UI (`localhost:5173`) and API (`localhost:8000`) via `localhost` consistently rather than mixing `localhost` and `127.0.0.1`.
+
+---
+
+## 7. Running Django on the Host (Optional)
+
+If you prefer a local Python environment instead of the `web` container (the `db` container still runs in Docker):
+
+1. Start the database: `cp .env.example .env` (set `DB_PASSWORD`), then `docker compose up -d db`.
+2. Install system GDAL, GEOS, and PROJ (`sudo apt install gdal-bin libgdal-dev libgeos-dev libproj-dev` on Ubuntu/Debian; `brew install gdal geos proj` or `micromamba` `conda-forge` on macOS).
+3. Create a venv and install packages:
+   ```bash
+   python3 -m venv env && source env/bin/activate
+   python3 -m pip install -r requirements.txt
+   python3 -m pip install GDAL=="$(gdal-config --version)"
+   ```
+4. Export `DB_PASSWORD=...`, `DB_HOST=localhost`, `DJANGO_DEBUG=true` (plus `GDAL_LIBRARY_PATH` / `GEOS_LIBRARY_PATH` if Django cannot locate them), then run `python3 manage.py migrate`, `python3 manage.py createsuperuser`, and `python3 manage.py runserver`.

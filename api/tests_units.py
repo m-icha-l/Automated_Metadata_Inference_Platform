@@ -3,7 +3,7 @@ Unit tests for single functions: the engine adapter, histograms, identifiers, st
 serializers, gap detection and the upload/submit views' edge cases.
 
 Positive, negative and exception cases are marked in each test's docstring. See
-docks/testing_doc.md for the full test list.
+docs/testing_doc.md for the full test list.
 
 Run inside Docker:  docker compose exec web python manage.py test api.tests_units
 """

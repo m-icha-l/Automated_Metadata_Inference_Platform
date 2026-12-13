@@ -209,8 +209,6 @@ class SubmitResponseSerializer(serializers.Serializer):
 
 # retrieval
 class RecordSerializer(serializers.Serializer):
-    # Assumes task 8 models: MetadataRecord(id, status, current_version,
-    # content JSON, created_at, updated_at). Adjust `source` once they exist.
     id = serializers.UUIDField(read_only=True)
     status = serializers.CharField(read_only=True)
     current_version = serializers.IntegerField(read_only=True)

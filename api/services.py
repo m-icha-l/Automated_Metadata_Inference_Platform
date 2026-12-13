@@ -39,8 +39,8 @@ REQUIRED_FIELDS = [
     "temporal_extent.start", "temporal_extent.end", "temporal_extent.timezone",
 ]
 
-# File types the engine accepts. No .shp: a shapefile needs several files, so it
-# has to come in a zip, and zip handling is not implemented yet.
+# File types the engine accepts. Standalone .shp is excluded because shapefiles
+# require sidecar files (.shx, .dbf, .prj) uploaded together in a .zip archive.
 SUPPORTED_EXTENSIONS = {
     ".zip", ".geojson", ".json", ".kml",
     ".csv", ".txt", ".xls", ".xlsx",
