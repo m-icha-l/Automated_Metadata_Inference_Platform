@@ -117,6 +117,18 @@ class EndToEndTests(TestCase):
                     self.assertAlmostEqual(stats["min"], -6.8294, places=3)
                     self.assertAlmostEqual(stats["max"], 217.9408, places=3)
 
+    def test_table_without_coordinates_from_upload_to_valid_xml(self):
+        """The Pallas logger file has no coordinates: the location is a gap that the user
+        fills in, and the record then passes the same steps as the samples."""
+        path = SAMPLES / "SampleData" / "SampleData" / "Datastream_set" / "Pallas_PZ3_20200610.xlsx"
+        upload = SimpleUploadedFile(path.name, path.read_bytes())
+        response = self.client.post("/api/v1/infer/", {"file": upload}, format="multipart")
+        self.assertEqual(response.status_code, 200, response.data)
+        gaps = response.data["gap_report"]["missing_fields"]
+        self.assertIn("crs", gaps)
+        self.assertIn("bounding_box_bbox", gaps)
+        self.run_pipeline(path)
+
     def run_pipeline(self, path: Path):
         # 1) infer: the real engine reads the uploaded file
         upload = SimpleUploadedFile(path.name, path.read_bytes())
@@ -165,7 +177,7 @@ class EndToEndTests(TestCase):
         self.assertEqual(missing, [], f"fields missing from the XML of {path.name}")
 
     def test_unreadable_files_get_a_clear_error(self):
-        """Photos, Datastream files and damaged point clouds: /infer/ must say why, not crash."""
+        """Photos, the Datastream zip and damaged files: /infer/ must say why, not crash."""
         datastream = SAMPLES / "SampleData" / "SampleData" / "Datastream_set"
         las = (SAMPLES / "utm15.las").read_bytes()
         cases = {
@@ -179,10 +191,9 @@ class EndToEndTests(TestCase):
             "damaged.xlsx": b"PK not really a spreadsheet" * 10,
             "damaged.xls": b"not an old Excel file" * 10,
         }
-        # A real text file without coordinates: a NASA SMAP processing log.
-        smap_log = SAMPLES / "SPL4SM_Vv6030.ldas_obslog.20220731_0000z.txt"
-        cases[smap_log.name] = smap_log.read_bytes()
-        for path in sorted(datastream.glob("*.xlsx")) + sorted(datastream.glob("*.zip")):
+        # The Datastream .xlsx is no longer here: tables without coordinates are accepted
+        # with the location as a gap (test_table_without_coordinates_...).
+        for path in sorted(datastream.glob("*.zip")):
             cases[path.name] = path.read_bytes()
         for name, data in cases.items():
             with self.subTest(file=name):

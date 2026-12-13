@@ -48,15 +48,52 @@ def _coordinate_column(headers, candidates) -> str | None:
     return None
 
 
+def _filled(row) -> list[str]:
+    return [str(v).strip() for v in row if v is not None and str(v).strip()]
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text.replace(",", "."))
+        return True
+    except ValueError:
+        return False
+
+
 def _header_row_index(top_rows) -> int:
-    """Which of the top rows holds the column names: the first that names both a
-    longitude and a latitude column. Spreadsheets often have a title or notes above
-    the table. Returns 0 (the first row, as before) if no row does."""
+    """Which of the top rows holds the column names. Spreadsheets often have a title or
+    notes above the table.
+    1. The first row that names both a longitude and a latitude column.
+    2. A table without coordinates (e.g. a data logger file): the first row of at least
+       two names, none of them a number, followed by a row with as many cells.
+    Returns 0 (the first row, as before) if no row matches."""
     for i, row in enumerate(top_rows):
-        names = [str(v).strip() for v in row if v is not None and str(v).strip()]
+        names = _filled(row)
         if _coordinate_column(names, LON_CANDIDATES) and _coordinate_column(names, LAT_CANDIDATES):
             return i
+    for i, (row, following) in enumerate(zip(top_rows, top_rows[1:])):
+        names = _filled(row)
+        if (len(names) >= 2 and not any(_is_number(n) for n in names)
+                and len(_filled(following)) == len(names)):
+            return i
     return 0
+
+
+_TEXT_DELIMITERS = (",", ";", "\t")
+
+
+def _split_text_row(row):
+    """Some loggers export to Excel with each line as one cell of comma-separated text
+    ("2020/06/09,11:00:00,0,1.4232,4.168"). Such a row is split into its values; any
+    other row is returned unchanged."""
+    filled = [v for v in row if v is not None and str(v).strip()]
+    if len(filled) != 1 or not isinstance(filled[0], str):
+        return row
+    text = filled[0].strip()
+    for delimiter in _TEXT_DELIMITERS:
+        if delimiter in text:
+            return tuple(v.strip() for v in text.split(delimiter))
+    return row
 
 
 def _is_blank(row) -> bool:
@@ -546,7 +583,7 @@ def _tabular_source(file_path: str):
 
         wb, row_iter = open_sheet()
         try:
-            top = list(itertools.islice(row_iter, HEADER_SEARCH_ROWS))
+            top = [_split_text_row(r) for r in itertools.islice(row_iter, HEADER_SEARCH_ROWS)]
         finally:
             wb.close()
         skip = _header_row_index(top)  # title or note rows above the column names
@@ -556,6 +593,7 @@ def _tabular_source(file_path: str):
             wb, row_iter = open_sheet()
             try:
                 for row in itertools.islice(row_iter, skip + 1, None):
+                    row = _split_text_row(row)
                     if not _is_blank(row):  # empty rows are skipped, as in CSV files
                         yield {headers[i]: row[i] for i in range(min(len(headers), len(row))) if headers[i]}
             finally:
@@ -570,15 +608,15 @@ def _tabular_source(file_path: str):
         ws = wb.sheet_by_index(0)
         if ws.nrows == 0:
             return [], lambda names=None: iter(()), "XLS"
-        skip = _header_row_index(  # title or note rows above the column names
-            [ws.row_values(r) for r in range(min(HEADER_SEARCH_ROWS, ws.nrows))])
-        headers = [str(v).strip() for v in ws.row_values(skip)]
+        top = [_split_text_row(ws.row_values(r)) for r in range(min(HEADER_SEARCH_ROWS, ws.nrows))]
+        skip = _header_row_index(top)  # title or note rows above the column names
+        headers = [str(v).strip() for v in top[skip]]
 
         def rows(names=None):
             for r in range(skip + 1, ws.nrows):
-                values = ws.row_values(r)
+                values = _split_text_row(ws.row_values(r))
                 if not _is_blank(values):  # empty rows are skipped, as in CSV files
-                    yield {headers[c]: values[c] for c in range(ws.ncols) if headers[c]}
+                    yield {headers[c]: values[c] for c in range(min(len(headers), len(values))) if headers[c]}
 
         return [h for h in headers if h], rows, "XLS"
 
@@ -602,11 +640,20 @@ def _extract_tabular_points(file_path: str) -> dict:
 
     lon_col = _coordinate_column(headers, LON_CANDIDATES)
     lat_col = _coordinate_column(headers, LAT_CANDIDATES)
-
-    if not lon_col or not lat_col:
-        raise ValueError("No recognizable coordinate columns (lat/lon or x/y) found in tabular dataset.")
+    has_coordinates = bool(lon_col and lat_col)
+    if not has_coordinates:
+        # A table without coordinates (e.g. a data logger at a named station): the time
+        # period and statistics are still read, and the CRS and bounding box are left as
+        # gaps for the user to fill in on the form.
+        lon_col = lat_col = None
 
     date_cols = [h for h in headers if h.lower() in DATE_CANDIDATES]
+    # Separate "Date" and "Time" columns ("2020/06/09", "11:00:00") are read together.
+    lower_names = {h.lower(): h for h in date_cols}
+    date_time_pair = (
+        (lower_names["date"], lower_names["time"])
+        if "date" in lower_names and "time" in lower_names else None
+    )
     numeric_columns = [
         _NumericColumn(h) for h in headers
         if h not in (lon_col, lat_col)
@@ -619,6 +666,8 @@ def _extract_tabular_points(file_path: str) -> dict:
     time_range = (None, None)
     for row in rows():
         try:
+            if not has_coordinates:
+                raise KeyError
             x_val = float(row[lon_col])
             y_val = float(row[lat_col])
             if not (math.isnan(x_val) or math.isnan(y_val)):
@@ -636,16 +685,30 @@ def _extract_tabular_points(file_path: str) -> dict:
         for col in numeric_columns:
             col.add(row.get(col.name))
 
-        for col in date_cols:
-            dt = _parse_iso_datetime(row.get(col))
+        if date_time_pair:
+            day, clock = (row.get(c) for c in date_time_pair)
+            dt = _parse_iso_datetime(f"{day} {clock}") or _parse_iso_datetime(day)
             if dt:
                 time_range = _earliest_latest(time_range, dt)
+        else:
+            for col in date_cols:
+                dt = _parse_iso_datetime(row.get(col))
+                if dt:
+                    time_range = _earliest_latest(time_range, dt)
 
-    if min_x is None:
+    if has_coordinates and min_x is None:
         raise ValueError("Coordinate columns contain no valid numeric coordinates.")
+    if not has_coordinates and time_range[0] is None and not any(c.count for c in numeric_columns):
+        raise ValueError(
+            "No recognizable coordinate columns (lat/lon or x/y) and no numeric or date "
+            "columns found in tabular dataset."
+        )
 
     # Infer EPSG:4326 if values fall in valid geographic degree bounds; otherwise leave CRS as gap
-    if -180.0 <= min_x <= 180.0 and -180.0 <= max_x <= 180.0 and -90.0 <= min_y <= 90.0 and -90.0 <= max_y <= 90.0:
+    if not has_coordinates:
+        crs_str = ""
+        bbox = []
+    elif -180.0 <= min_x <= 180.0 and -180.0 <= max_x <= 180.0 and -90.0 <= min_y <= 90.0 and -90.0 <= max_y <= 90.0:
         crs_str = "EPSG:4326"
         bbox = [min_x, min_y, max_x, max_y]
     else:
@@ -665,7 +728,7 @@ def _extract_tabular_points(file_path: str) -> dict:
 
     return {
         "datatype": "vector",
-        "geomtype": "point",
+        "geomtype": "point" if has_coordinates else "",
         "title": filename_title,
         "keywords": headers[:15],
         "crs": crs_str,

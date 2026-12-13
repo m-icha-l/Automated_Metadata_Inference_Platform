@@ -150,7 +150,7 @@ the QAQC screen and the engine adapter all build on it.
 - Authenticated REST API with Swagger UI and a generated OpenAPI file (`openapi.yaml`)
 - File upload with a configurable size limit (`MAX_UPLOAD_MB`, default 200), an extension allow-list and sanitised temp-file handling; the uploaded file is deleted after inference
 - Inference from rasters (`.tif`, `.tiff`, `.asc`, `.nc`, `.hdf`, `.hdf5`): CRS, bounding box (WGS84), format and per-band statistics without nodata
-- Inference from vector files (`.geojson`, `.json`, `.kml`, zipped shapefiles) and tabular files with lat/lon columns (`.csv`, `.txt`, `.xls`, `.xlsx`): title, keywords, CRS, bounding box, temporal extent, format, geometry type and numeric statistics
+- Inference from vector files (`.geojson`, `.json`, `.kml`, zipped shapefiles) and tabular files (`.csv`, `.txt`, `.xls`, `.xlsx`): title, keywords, CRS, bounding box, temporal extent, format, geometry type and numeric statistics. Tables without lat/lon or x/y columns are accepted with the CRS and bounding box left for the user
 - Inference from point clouds (`.las`, `.laz`) from the header without loading the points: CRS, WGS84 bounding box, Z range, mean elevation, creation date (also used as the time period when the file name has no date), LAS version and keywords from the classification codes
 - A 20-bin value histogram for the QAQC screen, for every file type
 - Every value tagged `inferred` or `user` (provenance)
@@ -176,7 +176,7 @@ These are the facts a reader of the code would otherwise have to discover.
 - NetCDF and HDF files with several variables/datasets are rejected with a message asking for a single dataset. Files with one dataset work.
 - A raster whose cells are all nodata gets statistics without a histogram.
 - Point clouds: only `.las` and `.laz`. The mean-elevation pass is skipped above 100 million points (the Z range still comes from the header).
-- Not supported, with a clear error from `/infer/`: photos (`.jpg` etc.; `exif` is in `requirements.txt` but unused), the Datastream samples (an `.xlsx` without lat/lon columns, a `.zip` of CSV time series), a standalone `.shp` (upload shapefiles as `.zip`).
+- Not supported, with a clear error from `/infer/`: photos (`.jpg` etc.; `exif` is in `requirements.txt` but unused), the Datastream `.zip` of CSV time series, a standalone `.shp` (upload shapefiles as `.zip`).
 
 **ISO 19139 output**
 - Blank optional fields (organisation, contact/author name and role, rights, language) are filled from `METADATA_DEFAULTS` (`.env`); blank is allowed.

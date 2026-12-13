@@ -136,9 +136,13 @@ class SpreadsheetLayoutTests(SimpleTestCase):
         self.assertAlmostEqual(raw["band_statistics"]["value"][0]["mean"], 4.0)
 
     def test_names_that_only_start_like_coordinates_are_not_used(self):
-        # "lateral" and "x_velocity" are not coordinates: still a clear error.
-        with self.assertRaisesRegex(ValueError, "No recognizable coordinate columns"):
-            self.infer_text("not_coords.csv", "lateral,x_velocity\n1,2\n3,4\n")
+        # "lateral" and "x_velocity" are not coordinates: the location is left as a gap,
+        # and both columns are ordinary values.
+        raw = self.infer_text("not_coords.csv", "lateral,x_velocity\n1,2\n3,4\n")
+        self.assertEqual(raw["bbox"]["status"], "missing")
+        self.assertEqual(raw["crs"]["status"], "missing")
+        fields = [s["field"] for s in raw["band_statistics"]["value"]]
+        self.assertEqual(fields, ["lateral", "x_velocity"])
 
     def test_xlsx_with_title_units_and_blank_rows(self):
         import openpyxl
@@ -194,6 +198,96 @@ GEOJSON_TEXT = json.dumps({"type": "FeatureCollection", "features": [
      "geometry": {"type": "Point", "coordinates": [x, y]}}
     for x, y, d in [(25.9, 64.8, 3.5), (26.1, 64.95, 4.5)]]})
 TXT_TEXT = "lat\tlon\tdepth\n64.80\t25.90\t3.5\n64.95\t26.10\t4.5\n"
+
+
+# A data logger export in Excel: notes above the table, and every line written as one
+# cell of comma-separated text (like the Datastream file Pallas_PZ3_20200610.xlsx).
+LOGGER_ROWS = [
+    "Serial_number:", "1058252", "Location:", "PZ3", "LEVEL", "UNIT: m",
+    "Date,Time,ms,LEVEL,TEMPERATURE",
+    "2020/06/09,11:00:00,0,1.4232,4.168",
+    "2020/06/09,11:15:00,0,1.4205,2.955",
+    "2020/06/10,12:15:00,0,1.4507,1.089",
+]
+
+
+class TablesWithoutCoordinatesTests(SimpleTestCase):
+    """Tables without lat/lon or x/y columns used to be rejected. Now the time period and
+    statistics are read, and the CRS and bounding box are left as gaps for the form."""
+
+    def infer_file(self, name, write):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / name
+            write(path)
+            return infer_metadata(str(path))
+
+    def assert_location_is_a_gap(self, raw):
+        self.assertEqual(raw["crs"]["status"], "missing")
+        self.assertEqual(raw["bbox"]["status"], "missing")
+        self.assertEqual(raw["geomtype"]["value"], "")  # no points without coordinates
+
+    def test_csv_without_coordinates(self):
+        raw = self.infer_file("station.csv", lambda p: p.write_text(
+            "date,level\n2024-05-01,1.5\n2024-05-03,2.5\n", encoding="utf-8"))
+        self.assert_location_is_a_gap(raw)
+        self.assertEqual(raw["temporal_extent"]["value"],
+                         {"start": "2024-05-01T00:00:00", "end": "2024-05-03T00:00:00"})
+        stats = raw["band_statistics"]["value"][0]
+        self.assertEqual(stats["field"], "level")
+        self.assertAlmostEqual(stats["mean"], 2.0)
+
+    def test_logger_xlsx_with_comma_text_in_one_column(self):
+        import openpyxl
+
+        def write(path):
+            wb = openpyxl.Workbook()
+            for line in LOGGER_ROWS:
+                wb.active.append([line])
+            wb.save(path)
+
+        raw = self.infer_file("logger.xlsx", write)
+        self.assert_location_is_a_gap(raw)
+        self.assertEqual(raw["keywords"]["value"], ["Date", "Time", "ms", "LEVEL", "TEMPERATURE"])
+        # Date and Time columns are read together.
+        self.assertEqual(raw["temporal_extent"]["value"],
+                         {"start": "2020-06-09T11:00:00", "end": "2020-06-10T12:15:00"})
+        stats = {s["field"]: s for s in raw["band_statistics"]["value"]}
+        self.assertAlmostEqual(stats["LEVEL"]["min"], 1.4205)
+        self.assertAlmostEqual(stats["TEMPERATURE"]["max"], 4.168)
+
+    def test_table_with_only_text_is_still_rejected(self):
+        with self.assertRaisesRegex(ValueError, "no numeric or date columns"):
+            self.infer_file("names.csv", lambda p: p.write_text(
+                "station,owner\nPZ3,Pallas\nPZ4,Pallas\n", encoding="utf-8"))
+
+    def test_real_pallas_logger_file(self):
+        path = SAMPLES / "SampleData" / "SampleData" / "Datastream_set" / "Pallas_PZ3_20200610.xlsx"
+        if not path.exists():
+            self.skipTest(f"{path.name} not in samples/")
+        raw = infer_metadata(str(path))
+        self.assert_location_is_a_gap(raw)
+        self.assertEqual(raw["temporal_extent"]["value"],
+                         {"start": "2020-06-09T11:00:00", "end": "2020-06-10T12:15:00"})
+        stats = {s["field"]: s for s in raw["band_statistics"]["value"]}
+        self.assertAlmostEqual(stats["LEVEL"]["min"], 1.4205)
+        self.assertAlmostEqual(stats["LEVEL"]["max"], 1.4626)
+        self.assertAlmostEqual(stats["TEMPERATURE"]["min"], 0.968)
+        self.assertAlmostEqual(stats["TEMPERATURE"]["max"], 4.168)
+
+    def test_real_smap_log_txt(self):
+        # A NASA SMAP processing log: comma-separated text under three note lines, no
+        # coordinates. Read like any table; the date comes from the file name.
+        path = SAMPLES / "SPL4SM_Vv6030.ldas_obslog.20220731_0000z.txt"
+        if not path.exists():
+            self.skipTest(f"{path.name} not in samples/")
+        raw = infer_metadata(str(path))
+        self.assert_location_is_a_gap(raw)
+        self.assertEqual(raw["format"]["value"], "TXT")
+        self.assertEqual(raw["temporal_extent"]["value"]["start"], "2022-07-31T00:00:00")
+        stats = {s["field"]: s for s in raw["band_statistics"]["value"]}
+        self.assertEqual(list(stats), ["obs_count"])
+        self.assertEqual(stats["obs_count"]["min"], 1845.0)
+        self.assertEqual(stats["obs_count"]["max"], 17019.0)
 
 
 class OtherVectorFormatTests(SimpleTestCase):
